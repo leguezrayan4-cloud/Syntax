@@ -3,7 +3,6 @@ import SwiftUI
 struct ConversationListView: View {
     @ObservedObject var store: ConversationStore
     @State private var path: [UUID] = []
-    @State private var showSettings = false
     @State private var renameID: UUID?
     @State private var newTitle = ""
     @State private var deleteID: UUID?
@@ -54,13 +53,6 @@ struct ConversationListView: View {
                 ChatView(conversationID: id, store: store)
             }
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         path.append(store.create())
@@ -68,9 +60,6 @@ struct ConversationListView: View {
                         Image(systemName: "square.and.pencil")
                     }
                 }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
             }
             .alert("Renommer", isPresented: Binding(
                 get: { renameID != nil },

@@ -33,8 +33,10 @@ final class ChatSession: ObservableObject {
         errorText = nil
         defer { busy = false }
 
-        let model = UserDefaults.standard.string(forKey: "ollamaModel") ?? AppConfig.defaultModel
-        let client = OllamaClient(baseURL: AppConfig.ollamaBaseURL, model: model)
+        let defaults = UserDefaults.standard
+        let model = AIModel(rawValue: defaults.string(forKey: "aiModel") ?? "") ?? .free
+        let notify = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
+        let client = OllamaClient(baseURL: AppConfig.ollamaBaseURL, model: model.ollamaName)
         var working = history()
 
         do {
@@ -50,15 +52,28 @@ final class ChatSession: ObservableObject {
                     continue
                 }
 
-                store.append(DisplayMessage(role: .assistant, text: reply.content ?? ""), to: conversationID)
+                let answer = reply.content ?? ""
+                store.append(DisplayMessage(role: .assistant, text: answer), to: conversationID)
+                Haptics.play()
+                if notify {
+                    Notifier.send(title: "Syntax a répondu", body: answer)
+                }
                 return
             }
-            store.append(
-                DisplayMessage(role: .assistant, text: "Je n'ai pas réussi à terminer en \(maxToolSteps) étapes."),
-                to: conversationID
-            )
+
+            let text = "Je n'ai pas réussi à terminer en \(maxToolSteps) étapes."
+            store.append(DisplayMessage(role: .assistant, text: text), to: conversationID)
+            Haptics.play(.warning)
+            if notify {
+                Notifier.send(title: "Syntax a répondu", body: text)
+            }
         } catch {
-            errorText = "Le serveur est injoignable. Vérifie que le PC est allumé."
+            let message = "Le serveur est injoignable. Vérifie que le PC est allumé."
+            errorText = message
+            Haptics.play(.error)
+            if notify {
+                Notifier.send(title: "Syntax n'a pas pu répondre", body: message)
+            }
         }
     }
 

@@ -4,7 +4,24 @@ import Foundation
 enum AppConfig {
     // Adresse du serveur Ollama (ngrok ou autre), à renseigner une seule fois ici
     static let ollamaBaseURL = "https://OLLAMA-A-REMPLACER.ngrok-free.dev"
+}
 
-    static let models = ["llama3.1", "qwen2.5", "mistral-nemo"]
-    static let defaultModel = "llama3.1"
+// Modèles proposés à l'utilisateur. Tous utilisent llama3.1 pour l'instant.
+enum AIModel: String, CaseIterable, Identifiable {
+    case free, trust, pro
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .free: return "Syntax Free"
+        case .trust: return "Syntax Trust"
+        case .pro: return "Syntax Pro"
+        }
+    }
+
+    // Nom réel envoyé à Ollama. À changer plus tard, quand chaque modèle sera défini.
+    var ollamaName: String {
+        return "llama3.1"
+    }
 }
