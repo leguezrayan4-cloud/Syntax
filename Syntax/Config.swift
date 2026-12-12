@@ -1,12 +1,15 @@
 import Foundation
 
-// Réglages fixes de l'app. Le serveur n'est pas modifiable par l'utilisateur.
 enum AppConfig {
-    // Adresse du serveur Ollama (ngrok ou autre), à renseigner une seule fois ici
-    static let ollamaBaseURL = "https://OLLAMA-A-REMPLACER.ngrok-free.dev"
+    // Adresse locale du PC hébergeant Syntax Server.
+    static let serverBaseURL = "http://192.168.1.40:8787"
+
+    // À remplacer par la clé générée dans C:\SyntaxServer\.env.
+    static let serverAPIKey = "COLLE_TA_CLE_ICI"
+
+    static let serverTimeout: TimeInterval = 180
 }
 
-// Modèles proposés à l'utilisateur. Tous utilisent llama3.1 pour l'instant.
 enum AIModel: String, CaseIterable, Identifiable {
     case free, trust, pro
 
@@ -20,7 +23,6 @@ enum AIModel: String, CaseIterable, Identifiable {
         }
     }
 
-    // Nom réel envoyé à Ollama. À changer plus tard, quand chaque modèle sera défini.
     var ollamaName: String {
         return "llama3.1"
     }
