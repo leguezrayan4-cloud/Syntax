@@ -1,5 +1,21 @@
 import Foundation
 
+// Encodeurs/décodeurs partagés : les dates sont en ISO 8601 partout (local
+// ET réseau) pour que le serveur Node (qui fait `Date.parse(updatedAt)`
+// pour la fusion) comprenne exactement les mêmes timestamps que l'app.
+enum SyntaxJSON {
+    static var encoder: JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }
+    static var decoder: JSONDecoder {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }
+}
+
 // Valeur JSON générique (les arguments d'outils peuvent être de plusieurs types)
 enum JSONValue: Codable, Equatable {
     case string(String)
@@ -96,10 +112,37 @@ struct DisplayMessage: Identifiable, Codable {
     let text: String
 }
 
-// Une conversation sauvegardée sur l'iPhone
-struct Conversation: Identifiable, Codable {
-    var id = UUID()
+// Une conversation : stockée en local ET synchronisée avec Syntax Server.
+// `id` est une chaîne stable (UUID en texte) pour matcher exactement le
+// format JSON échangé avec le serveur (clé de fusion `byId`).
+// `deleted` est un tombstone : au lieu de supprimer localement et de faire
+// disparaître la conversation du prochain envoi au serveur (ce qui la
+// ressusciterait sur les autres appareils), on marque `deleted = true` avec
+// un `updatedAt` récent. Le serveur la retire alors de partout, puis purge
+// le tombstone après 30 jours.
+struct Conversation: Identifiable, Codable, Equatable {
+    var id: String = UUID().uuidString
     var title: String
     var messages: [DisplayMessage] = []
-    var updatedAt = Date()
+    var updatedAt: Date = Date()
+    var deleted: Bool = false
+
+    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted }
+
+    init(id: String = UUID().uuidString, title: String, messages: [DisplayMessage] = [], updatedAt: Date = Date(), deleted: Bool = false) {
+        self.id = id
+        self.title = title
+        self.messages = messages
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        title = (try? c.decode(String.self, forKey: .title)) ?? "Conversation"
+        messages = (try? c.decode([DisplayMessage].self, forKey: .messages)) ?? []
+        updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? Date()
+        deleted = (try? c.decode(Bool.self, forKey: .deleted)) ?? false
+    }
 }

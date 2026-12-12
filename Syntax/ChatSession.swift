@@ -5,8 +5,9 @@ import Foundation
 final class ChatSession: ObservableObject {
     @Published var busy = false
     @Published var errorText: String?
+    @Published var quota: Quota?
 
-    private let conversationID: UUID
+    private let conversationID: String
     private let store: ConversationStore
     private let maxToolSteps = 5
     private let maxHistory = 20
@@ -19,7 +20,7 @@ final class ChatSession: ObservableObject {
     - Réponds en français, de façon courte et exacte.
     """
 
-    init(conversationID: UUID, store: ConversationStore) {
+    init(conversationID: String, store: ConversationStore) {
         self.conversationID = conversationID
         self.store = store
     }
@@ -33,15 +34,26 @@ final class ChatSession: ObservableObject {
         errorText = nil
         defer { busy = false }
 
+        guard ServerCredentials.isConfigured else {
+            errorText = SyntaxServerError.notConfigured.errorDescription
+            Haptics.play(.error)
+            return
+        }
+
         let defaults = UserDefaults.standard
         let model = AIModel(rawValue: defaults.string(forKey: "aiModel") ?? "") ?? .free
-        let notify = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
-        let client = OllamaClient(baseURL: AppConfig.ollamaBaseURL, model: model.ollamaName)
+        let client = SyntaxServerClient(
+            baseURL: ServerCredentials.baseURL,
+            apiKey: ServerCredentials.apiKey,
+            deviceID: ServerCredentials.deviceID,
+            modelTier: model
+        )
         var working = history()
 
         do {
             for _ in 0..<maxToolSteps {
-                let reply = try await client.chat(working, tools: ToolBox.specs)
+                let (reply, quota) = try await client.chat(working, tools: ToolBox.specs)
+                self.quota = quota ?? self.quota
                 working.append(reply)
 
                 if let calls = reply.tool_calls, !calls.isEmpty {
@@ -54,27 +66,30 @@ final class ChatSession: ObservableObject {
 
                 let answer = reply.content ?? ""
                 store.append(DisplayMessage(role: .assistant, text: answer), to: conversationID)
-                Haptics.play()
-                if notify {
-                    Notifier.send(title: "Syntax a répondu", body: answer)
-                }
+                Haptics.play(.success)
+                NotificationPrefs.notifyIfEnabled(kind: .reply, title: "Syntax a répondu", body: answer)
+                ToastCenter.shared.show(.success, "Réponse reçue")
                 return
             }
 
             let text = "Je n'ai pas réussi à terminer en \(maxToolSteps) étapes."
             store.append(DisplayMessage(role: .assistant, text: text), to: conversationID)
             Haptics.play(.warning)
-            if notify {
-                Notifier.send(title: "Syntax a répondu", body: text)
-            }
+            NotificationPrefs.notifyIfEnabled(kind: .reply, title: "Syntax a répondu", body: text)
+        } catch let error as SyntaxServerError {
+            handle(error)
         } catch {
-            let message = "Le serveur est injoignable. Vérifie que le PC est allumé."
-            errorText = message
-            Haptics.play(.error)
-            if notify {
-                Notifier.send(title: "Syntax n'a pas pu répondre", body: message)
-            }
+            handle(.network(error))
         }
+    }
+
+    private func handle(_ error: SyntaxServerError) {
+        if case .quotaExceeded(let q) = error { quota = q }
+        let message = error.errorDescription ?? "Erreur inconnue."
+        errorText = message
+        Haptics.play(.error)
+        NotificationPrefs.notifyIfEnabled(kind: .error, title: "Syntax n'a pas pu répondre", body: message)
+        ToastCenter.shared.show(.error, message)
     }
 
     // Message système + les derniers échanges de cette conversation

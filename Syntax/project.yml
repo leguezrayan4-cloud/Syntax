@@ -22,7 +22,18 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+          # On ne désactive JAMAIS ATS globalement (NSAllowsArbitraryLoads).
+          # On autorise seulement du HTTP en clair vers l'IP du PC sur le
+          # réseau local (utile pour l'usage à la maison). Pour un usage hors
+          # réseau local, configure Syntax Server derrière un tunnel HTTPS
+          # (Tailscale Funnel, Cloudflare Tunnel, ou un reverse-proxy avec
+          # certificat type Caddy/Let's Encrypt) et utilise une adresse
+          # https:// dans Réglages > Serveur : ATS l'autorise nativement,
+          # sans aucune exception à déclarer ici.
+          NSExceptionDomains:
+            192.168.1.40:
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: false
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
