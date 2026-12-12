@@ -2,9 +2,11 @@ import SwiftUI
 
 @main
 struct SyntaxApp: App {
+    @StateObject private var store = ConversationStore()
+
     var body: some Scene {
         WindowGroup {
-            ChatView()
+            ConversationListView(store: store)
                 .preferredColorScheme(.dark)
         }
     }

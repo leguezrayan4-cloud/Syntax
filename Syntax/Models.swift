@@ -85,10 +85,21 @@ struct ChatResponse: Decodable {
     let message: APIMessage
 }
 
-// Message affiché à l'écran
-struct DisplayMessage: Identifiable {
-    enum Role { case user, assistant }
-    let id = UUID()
+// Message affiché et sauvegardé
+struct DisplayMessage: Identifiable, Codable {
+    enum Role: String, Codable {
+        case user, assistant
+    }
+
+    var id = UUID()
     let role: Role
     let text: String
+}
+
+// Une conversation sauvegardée sur l'iPhone
+struct Conversation: Identifiable, Codable {
+    var id = UUID()
+    var title: String
+    var messages: [DisplayMessage] = []
+    var updatedAt = Date()
 }

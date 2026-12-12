@@ -1,89 +1,61 @@
 import SwiftUI
 
 struct ChatView: View {
-    @StateObject private var store = ChatStore()
+    let conversationID: UUID
+    @ObservedObject var store: ConversationStore
+    @StateObject private var session: ChatSession
     @State private var input = ""
-    @State private var showSettings = false
-    @AppStorage("ollamaURL") private var ollamaURL = "http://100.96.88.93:11434"
-    @AppStorage("ollamaModel") private var ollamaModel = "llama3.1"
+
+    init(conversationID: UUID, store: ConversationStore) {
+        self.conversationID = conversationID
+        _store = ObservedObject(wrappedValue: store)
+        _session = StateObject(wrappedValue: ChatSession(conversationID: conversationID, store: store))
+    }
+
+    private var messages: [DisplayMessage] {
+        store.conversation(conversationID)?.messages ?? []
+    }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(store.messages) { message in
-                            bubble(message)
-                        }
-                        if store.busy {
-                            ProgressView().tint(.yellow)
-                        }
-                        if let error = store.error {
-                            Text(error)
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
+        VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(messages) { message in
+                        bubble(message)
                     }
-                    .padding()
-                }
-
-                HStack(spacing: 10) {
-                    TextField("Écris ta question", text: $input, axis: .vertical)
-                        .lineLimit(1...4)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
-                    Button {
-                        let text = input
-                        input = ""
-                        Task { await store.send(text) }
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.yellow)
+                    if session.busy {
+                        ProgressView().tint(.yellow)
                     }
-                    .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || store.busy)
+                    if let error = session.errorText {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 .padding()
             }
-            .background(Color(red: 0.07, green: 0.07, blue: 0.12).ignoresSafeArea())
-            .navigationTitle("Syntax")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Effacer") { store.reset() }
+
+            HStack(spacing: 10) {
+                TextField("Écris ta question", text: $input, axis: .vertical)
+                    .lineLimit(1...4)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
+                Button {
+                    let text = input
+                    input = ""
+                    Task { await session.send(text) }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.yellow)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
+                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || session.busy)
             }
-            .sheet(isPresented: $showSettings) {
-                NavigationStack {
-                    Form {
-                        Section {
-                            TextField("http://adresse:11434", text: $ollamaURL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            TextField("llama3.1", text: $ollamaModel)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        } header: {
-                            Text("Ollama (sur ton PC)")
-                        } footer: {
-                            Text("Le modèle doit gérer les outils (llama3.1, qwen2.5, mistral-nemo…).")
-                        }
-                    }
-                    .navigationTitle("Réglages")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Terminé") { showSettings = false }
-                        }
-                    }
-                }
-            }
+            .padding()
         }
+        .background(Color(red: 0.07, green: 0.07, blue: 0.12).ignoresSafeArea())
+        .navigationTitle(store.conversation(conversationID)?.title ?? "Conversation")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func bubble(_ message: DisplayMessage) -> some View {
