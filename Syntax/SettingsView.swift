@@ -63,7 +63,7 @@ struct SettingsView: View {
     private var accessibilitySection: some View {
         Section {
             Toggle(t("settings.haptics"), isOn: $hapticsEnabled)
-                .onChange(of: hapticsEnabled) { _, newValue in
+                .onChange(of: hapticsEnabled) { newValue in
                     if newValue { Haptics.play(.navigation) }
                 }
         } header: {
@@ -76,7 +76,7 @@ struct SettingsView: View {
     private var notificationsSection: some View {
         Section {
             Toggle(t("settings.notifications.master"), isOn: $notificationsEnabled)
-                .onChange(of: notificationsEnabled) { _, enabled in
+                .onChange(of: notificationsEnabled) { enabled in
                     if enabled { Notifier.requestPermission() }
                 }
             Toggle(t("settings.notifications.reply"), isOn: $notifyOnReply)
@@ -162,11 +162,11 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
-                .onChange(of: serverURL) { _, newValue in
+                .onChange(of: serverURL) { newValue in
                     ServerCredentials.baseURL = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
             SecureField(t("settings.server.key"), text: $apiKey)
-                .onChange(of: apiKey) { _, newValue in
+                .onChange(of: apiKey) { newValue in
                     ServerCredentials.apiKey = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
         } header: {

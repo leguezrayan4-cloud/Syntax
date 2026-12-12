@@ -102,8 +102,8 @@ struct ChatResponse: Decodable {
 }
 
 // Message affiché et sauvegardé
-struct DisplayMessage: Identifiable, Codable {
-    enum Role: String, Codable {
+struct DisplayMessage: Identifiable, Codable, Equatable {
+    enum Role: String, Codable, Equatable {
         case user, assistant
     }
 

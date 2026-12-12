@@ -21,9 +21,13 @@ struct GradientCapsuleButtonStyle: ButtonStyle {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
-            .background(
-                Capsule().fill(isEnabled ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.gray.opacity(0.3)))
-            )
+            .background {
+                if isEnabled {
+                    Capsule().fill(Theme.gradient)
+                } else {
+                    Capsule().fill(Color.gray.opacity(0.3))
+                }
+            }
             .opacity(configuration.isPressed ? 0.85 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)

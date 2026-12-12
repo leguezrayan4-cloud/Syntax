@@ -87,7 +87,7 @@ struct ChatView: View {
                         .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .onChange(of: messages.count) { _, _ in
+                .onChange(of: messages.count) { _ in
                     if isNearBottom {
                         withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
@@ -198,10 +198,13 @@ struct ChatView: View {
             if message.role == .user { Spacer(minLength: 40) }
             Text(message.text)
                 .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(message.role == .user ? AnyShapeStyle(Theme.gradient.opacity(0.35)) : AnyShapeStyle(Color.white.opacity(0.08)))
-                )
+                .background {
+                    if message.role == .user {
+                        RoundedRectangle(cornerRadius: 16).fill(Theme.gradient.opacity(0.35))
+                    } else {
+                        RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08))
+                    }
+                }
             if message.role == .assistant { Spacer(minLength: 40) }
         }
     }
