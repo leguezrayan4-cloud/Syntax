@@ -51,7 +51,7 @@ struct SyntaxServerClient {
     let deviceID: String
     let modelTier: AIModel
 
-    private func request(path: String, method: String) throws -> URLRequest {
+    func request(path: String, method: String) throws -> URLRequest {
         guard !apiKey.isEmpty else { throw SyntaxServerError.notConfigured }
         guard let url = URL(string: baseURL + path) else { throw SyntaxServerError.badURL }
         var req = URLRequest(url: url)
@@ -64,7 +64,7 @@ struct SyntaxServerClient {
         return req
     }
 
-    private func send(_ req: URLRequest) async throws -> Data {
+    func send(_ req: URLRequest) async throws -> Data {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await URLSession.shared.data(for: req)

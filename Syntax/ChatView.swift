@@ -44,7 +44,7 @@ struct ChatView: View {
                                 .id(message.id)
                         }
                         if session.busy {
-                            ProgressView().tint(.orange)
+                            liveBubble
                         }
                         if let error = session.errorText {
                             Text(error)
@@ -106,7 +106,10 @@ struct ChatView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .onAppear { tabBarHidden = true }
+        .onAppear {
+            tabBarHidden = true
+            Task { await session.resumeIfNeeded() }
+        }
         .onDisappear { tabBarHidden = false }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -168,6 +171,20 @@ struct ChatView: View {
                 .background(Capsule().fill(Color.white.opacity(0.08)))
                 .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
 
+            if session.busy {
+                Button {
+                    Haptics.play(.warning)
+                    session.stop()
+                } label: {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.14))
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 42, height: 42)
+                }
+            } else {
             Button {
                 let text = input
                 input = ""
@@ -188,9 +205,27 @@ struct ChatView: View {
                 .animation(.easeInOut(duration: 0.2), value: canSend)
             }
             .disabled(!canSend)
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
+    }
+
+    // Réponse en cours : activité réelle du serveur + texte reçu au fil de l'eau
+    private var liveBubble: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(session.activity ?? "L'IA écrit…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if session.draft.isEmpty {
+                ProgressView().tint(.orange)
+            } else {
+                Text(session.draft)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func bubble(_ message: DisplayMessage) -> some View {

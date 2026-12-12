@@ -21,8 +21,6 @@ targets:
         CFBundleDisplayName: Syntax
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
