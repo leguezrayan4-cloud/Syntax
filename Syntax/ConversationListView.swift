@@ -157,9 +157,8 @@ struct ConversationListView: View {
         }
     }
 
-    // MARK: - Sous-vues extraites (pour alléger le type-checker)
+    // MARK: - Sous-vues (type-checker friendly)
 
-    @ViewBuilder
     private var content: some View {
         Group {
             if store.visible.isEmpty {
@@ -170,7 +169,6 @@ struct ConversationListView: View {
         }
     }
 
-    @ViewBuilder
     private var conversationList: some View {
         List(selection: isEditing ? $selection : .constant(Set<String>())) {
             ForEach(sections) { section in
@@ -193,29 +191,29 @@ struct ConversationListView: View {
         }
     }
 
-    @ViewBuilder
     private var bottomBar: some View {
-        if !isEditing {
-            newConversationButton
-        } else if !selection.isEmpty {
-            HStack(spacing: 12) {
-                if !store.projects.isEmpty {
-                    Button {
-                        showMoveToProject = true
-                    } label: {
-                        Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+        Group {
+            if !isEditing {
+                newConversationButton
+            } else if !selection.isEmpty {
+                HStack(spacing: 12) {
+                    if !store.projects.isEmpty {
+                        Button {
+                            showMoveToProject = true
+                        } label: {
+                            Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+                        }
+                        .buttonStyle(GradientCapsuleButtonStyle())
                     }
-                    .buttonStyle(GradientCapsuleButtonStyle())
+                    deleteSelectedButton
                 }
-                deleteSelectedButton
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+                .background(.ultraThinMaterial)
             }
-            .padding(.horizontal)
-            .padding(.bottom, 8)
-            .background(.ultraThinMaterial)
         }
     }
 
-    @ViewBuilder
     private var editToolbar: some View {
         ToolbarItem(placement: .primaryAction) {
             Button(isEditing ? t("list.done") : t("list.edit")) {
