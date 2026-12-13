@@ -147,6 +147,29 @@ struct ChatView: View {
                     } label: {
                         Label(t("common.rename"), systemImage: "pencil")
                     }
+                    Menu {
+                        if addableProjects.isEmpty {
+                            Text("Aucun projet disponible")
+                        }
+                        ForEach(addableProjects) { project in
+                            Button(project.name) {
+                                store.addConversations([conversationID], to: project.id)
+                                ToastCenter.shared.show(.success, "Ajoutée au projet « \(project.name) »")
+                                Haptics.play(.success)
+                            }
+                        }
+                        if conversation?.projectId != nil {
+                            Divider()
+                            Button {
+                                store.removeConversationFromProject(conversationID)
+                                ToastCenter.shared.show(.info, "Retirée du projet")
+                            } label: {
+                                Label("Retirer du projet", systemImage: "folder.badge.minus")
+                            }
+                        }
+                    } label: {
+                        Label("Ajouter à un projet", systemImage: "folder.badge.plus")
+                    }
                     Button {
                         shareReadOnly()
                     } label: {
@@ -404,6 +427,14 @@ struct ChatView: View {
             Spacer(minLength: 20)
         }
         .padding(.horizontal, 20)
+    }
+
+    /// Projets où l'utilisateur peut ajouter une conversation (il doit pouvoir écrire).
+    /// Le projet où la conversation se trouve déjà n'est pas proposé.
+    private var addableProjects: [Project] {
+        store.projects.filter { project in
+            ["owner", "admin", "editor"].contains(project.role) && project.id != conversation?.projectId
+        }
     }
 
     /// Envoie la conversation au serveur, puis crée un lien public en lecture seule.
@@ -774,7 +805,7 @@ struct ChatView: View {
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                SyntaxAnimation()
+                SyntaxTypingAnimation()
                 if let activity = session.activity {
                     Text(activity)
                         .font(.caption)
@@ -830,6 +861,7 @@ struct ChatView: View {
                         RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08))
                     }
                 }
+                .modifier(SettleGlow(active: session.settledMessageId == message.id))
 
                 if message.role == .assistant { Spacer(minLength: 40) }
             }
@@ -1049,5 +1081,57 @@ extension UIImage {
             draw(in: CGRect(origin: .zero, size: target))
         }
         return resized.jpegData(compressionQuality: 0.75)
+    }
+}
+
+/// Animation de réflexion, style terminal : « $ Syntax » s'écrit lettre par lettre,
+/// puis le curseur clignote pendant que l'IA travaille.
+struct SyntaxTypingAnimation: View {
+    private let word = Array("Syntax")
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.05)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            let cycle = 3.4
+            let phase = time.truncatingRemainder(dividingBy: cycle)
+            let typed = min(word.count, Int(phase / 0.3))
+            let cursorVisible = Int(time * 2.5) % 2 == 0
+
+            HStack(spacing: 0) {
+                Text("$ ")
+                    .foregroundStyle(.secondary)
+                Text(String(word.prefix(typed)))
+                    .foregroundStyle(Theme.gradient)
+                Rectangle()
+                    .fill(Theme.accent)
+                    .frame(width: 7, height: 13)
+                    .opacity(cursorVisible ? 1 : 0)
+                    .padding(.leading, 2)
+            }
+            .font(.system(size: 13, weight: .bold, design: .monospaced))
+        }
+    }
+}
+
+/// Effet « réponse terminée » : une lueur dégradée qui s'estompe en 1,4 s
+/// quand la réponse s'affiche à la fin du streaming.
+struct SettleGlow: ViewModifier {
+    let active: Bool
+    @State private var glow: Double = 0
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Theme.gradient, lineWidth: 1.5)
+                    .opacity(glow)
+            )
+            .shadow(color: Theme.accent.opacity(glow * 0.45), radius: 10)
+            .scaleEffect(1 + glow * 0.01)
+            .onAppear {
+                guard active else { return }
+                glow = 1
+                withAnimation(.easeOut(duration: 1.4)) { glow = 0 }
+            }
     }
 }

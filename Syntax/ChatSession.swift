@@ -15,6 +15,8 @@ final class ChatSession: ObservableObject {
     @Published var activity: String?
     /// Lignes d'activité de la génération en cours (pliables, avec sous-lignes).
     @Published var activities: [ActivityLine] = []
+    /// Dernier message reçu : il reçoit l'effet « réponse terminée » pendant quelques secondes.
+    @Published var settledMessageId: UUID?
     /// Message assistant en cours de régénération : masqué jusqu'à la nouvelle réponse.
     @Published var replacingMessageId: UUID?
 
@@ -246,7 +248,7 @@ final class ChatSession: ObservableObject {
                     case "token":
                         enqueueText(event.data?.text ?? "")
                     case "activity":
-                        recordActivity(label: event.data?.label, step: event.data?.step)
+                        recordActivity(label: event.data?.label, detail: event.data?.detail)
                     default:
                         break
                     }
@@ -309,7 +311,7 @@ final class ChatSession: ObservableObject {
     private func finish(_ client: SyntaxServerClient, id: String, status: String, fallbackText: String?) async {
         stopPump()
         if status == "cancelled" {
-            recordActivity(label: "Génération annulée", step: nil)
+            recordActivity(label: "Génération annulée", detail: nil)
         }
 
         let snapshot = try? await client.generation(id: id)
@@ -358,6 +360,7 @@ final class ChatSession: ObservableObject {
             // Une régénération qui ne donne rien ne doit pas effacer l'ancienne réponse.
             guard !text.isEmpty else { return }
             store.replaceAssistant(target, in: conversationID, text: text, activities: lines)
+            markSettled(target)
             return
         }
 
@@ -367,6 +370,17 @@ final class ChatSession: ObservableObject {
         var message = DisplayMessage(role: .assistant, text: text, at: Date())
         message.activities = lines
         store.append(message, to: conversationID)
+        markSettled(message.id)
+    }
+
+    /// Effet « réponse terminée » : le message reste marqué quelques secondes.
+    private func markSettled(_ id: UUID) {
+        settledMessageId = id
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let self, self.settledMessageId == id else { return }
+            self.settledMessageId = nil
+        }
     }
 
     private func generateTitleIfNeeded(_ client: SyntaxServerClient) async {
@@ -381,7 +395,7 @@ final class ChatSession: ObservableObject {
 
     /// Ajoute une étape d'activité. Une étape identique à la précédente est ignorée ;
     /// le détail (`step`) devient une sous-ligne de l'étape en cours.
-    private func recordActivity(label: String?, step: String?) {
+    private func recordActivity(label: String?, detail: String?) {
         guard let label, !label.isEmpty, !Self.isHidden(label) else { return }
         activity = label
 
@@ -389,10 +403,10 @@ final class ChatSession: ObservableObject {
             activities.append(ActivityLine(label: label))
         }
 
-        if let step, !step.isEmpty, !Self.isHidden(step),
+        if let detail, !detail.isEmpty, !Self.isHidden(detail),
            let last = activities.indices.last,
-           activities[last].subLines.last?.label != step {
-            activities[last].subLines.append(ActivitySubLine(label: step))
+           activities[last].subLines.last?.label != detail {
+            activities[last].subLines.append(ActivitySubLine(label: detail, icon: "globe"))
         }
     }
 

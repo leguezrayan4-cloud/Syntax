@@ -16,7 +16,8 @@ struct GenerationSnapshot: Decodable {
 struct GenerationEventData: Decodable {
     let text: String?           // token
     let label: String?          // activity
-    let step: String?           // activity
+    let step: String?           // activity (catégorie : think, vision, tool…)
+    let detail: String?         // activity : sous-ligne lisible (requête, lieu…)
     let message: String?        // error, interrupted
 }
 
