@@ -813,8 +813,6 @@ struct ChatView: View {
             if !session.draft.isEmpty {
                 MarkdownView(text: session.draft)
                     .font(AIFont.current.font(size: 16))
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08)))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -848,15 +846,14 @@ struct ChatView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(12)
+                // Seul le message de l'utilisateur est dans une bulle : la réponse de l'IA
+                // et ses lignes d'activité s'affichent directement, sans cadre.
+                .padding(message.role == .user ? 12 : 0)
                 .background {
                     if message.role == .user {
                         RoundedRectangle(cornerRadius: 16).fill(Theme.accent.opacity(0.30))
-                    } else {
-                        RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08))
                     }
                 }
-                .modifier(SettleGlow(active: session.settledMessageId == message.id))
 
                 if message.role == .assistant { Spacer(minLength: 40) }
             }
@@ -1085,7 +1082,7 @@ struct ActivityLineView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(line.subLines) { sub in
                         HStack(spacing: 6) {
-                            Image(systemName: sub.icon ?? "globe")
+                            Image(systemName: sub.icon ?? "smallcircle.filled.circle")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.tertiary)
                             Text(sub.label)

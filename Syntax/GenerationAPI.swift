@@ -18,6 +18,7 @@ struct GenerationEventData: Decodable {
     let label: String?          // activity
     let step: String?           // activity (catégorie : think, vision, tool…)
     let detail: String?         // activity : sous-ligne lisible (requête, lieu…)
+    let icon: String?           // activity : symbole SF de la sous-ligne
     let message: String?        // error, interrupted
 }
 

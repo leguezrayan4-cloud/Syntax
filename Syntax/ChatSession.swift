@@ -174,6 +174,9 @@ final class ChatSession: ObservableObject {
             activity = nil
             activities = []
             currentID = latest.id
+            recordActivity(label: "Reprise de la génération…",
+                           detail: "Génération toujours active sur le serveur",
+                           icon: "arrow.triangle.2.circlepath")
             await follow(client, id: latest.id)
             return
         }
@@ -191,7 +194,11 @@ final class ChatSession: ObservableObject {
         switch latest.status {
         case "done":
             if !latest.text.isEmpty {
-                saveAssistant(text: latest.text, activities: [])
+                var recovered = ActivityLine(label: "Réponse récupérée…")
+                recovered.subLines.append(ActivitySubLine(
+                    label: "Terminée sur le serveur pendant que l'app était fermée",
+                    icon: "arrow.down.circle"))
+                saveAssistant(text: latest.text, activities: [recovered])
                 Haptics.play(.success)
             }
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
@@ -216,7 +223,7 @@ final class ChatSession: ObservableObject {
     /// Arrête la génération côté serveur. La réponse partielle est conservée.
     func stop() {
         guard let id = currentID else { return }
-        activity = "Arrêt demandé…"
+        recordActivity(label: "Arrêt demandé…", detail: "Annulation envoyée au serveur", icon: "stop.circle")
         let client = makeClient()
         Task { _ = try? await client.cancelGeneration(id: id) }
     }
@@ -247,7 +254,7 @@ final class ChatSession: ObservableObject {
                     case "token":
                         enqueueText(event.data?.text ?? "")
                     case "activity":
-                        recordActivity(label: event.data?.label, detail: event.data?.detail)
+                        recordActivity(label: event.data?.label, detail: event.data?.detail, icon: event.data?.icon)
                     default:
                         break
                     }
@@ -393,13 +400,26 @@ final class ChatSession: ObservableObject {
     }
 
     /// Ajoute une étape d'activité. Une étape identique à la précédente est ignorée ;
-    /// le détail (`step`) devient une sous-ligne de l'étape en cours.
-    private func recordActivity(label: String?, detail: String?) {
+    /// le détail devient une sous-ligne de l'étape en cours. « Calcul terminé » n'est pas
+    /// une nouvelle étape : c'est la fin de « Calcul », donc une sous-ligne de celle-ci.
+    private func recordActivity(label: String?, detail: String?, icon: String? = nil) {
         guard let label, !label.isEmpty, !Self.isHidden(label) else { return }
-        // « … terminé » n'est pas une activité en cours : on garde la précédente à l'écran.
-        if !label.lowercased().hasSuffix("terminé") {
-            activity = label
+
+        if let base = Self.finishedBase(of: label) {
+            if let index = activities.lastIndex(where: { Self.normalized($0.label) == base }) {
+                if activities[index].subLines.last?.label != label {
+                    let failed = label.lowercased().hasSuffix("échoué")
+                    activities[index].subLines.append(
+                        ActivitySubLine(label: label, icon: failed ? "xmark.circle" : "checkmark.circle")
+                    )
+                }
+                return
+            }
+            // Aucune étape correspondante : on ne l'affiche pas comme étape à part.
+            return
         }
+
+        activity = label
 
         if activities.last?.label != label {
             activities.append(ActivityLine(label: label))
@@ -408,8 +428,28 @@ final class ChatSession: ObservableObject {
         if let detail, !detail.isEmpty, !Self.isHidden(detail),
            let last = activities.indices.last,
            activities[last].subLines.last?.label != detail {
-            activities[last].subLines.append(ActivitySubLine(label: detail, icon: "globe"))
+            activities[last].subLines.append(ActivitySubLine(label: detail, icon: icon))
         }
+    }
+
+    /// « Calcul terminé » ou « Calcul échoué » -> « Calcul » ; nil sinon.
+    private static func finishedBase(of label: String) -> String? {
+        let trimmed = label.trimmingCharacters(in: .whitespaces)
+        let lower = trimmed.lowercased()
+        for suffix in [" terminé", " échoué"] where lower.hasSuffix(suffix) {
+            return normalized(String(trimmed.dropLast(suffix.count)))
+        }
+        return nil
+    }
+
+    /// « Calcul… » / « Calcul... » -> « Calcul »
+    private static func normalized(_ label: String) -> String {
+        var text = label.trimmingCharacters(in: .whitespaces)
+        while text.hasSuffix("…") || text.hasSuffix(".") {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespaces)
+        }
+        return text
     }
 
     /// Masque les libellés techniques (ex : tout ce qui concerne Ollama).
