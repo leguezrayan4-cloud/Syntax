@@ -21,8 +21,6 @@ struct ConversationListView: View {
     @State private var selection: Set<String> = []
     @State private var showDeleteSelected = false
     @State private var showMoveToProject = false
-    @State private var moveTargetProject: String? = nil
-    @State private var searchActive = false   // force l'affichage de la barre de recherche
 
     private let suggestions = [
         "Explique-moi les bases de l'astronomie",
@@ -84,133 +82,148 @@ struct ConversationListView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if store.visible.isEmpty {
-                    emptyState
-                } else {
-                    List(selection: isEditing ? $selection : .constant(Set<String>())) {
-                        ForEach(sections) { section in
-                            Section {
-                                ForEach(section.items) { conversation in
-                                    row(conversation)
-                                }
-                            } header: {
-                                Text(section.title)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .textCase(nil)
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                    .environment(\.editMode, .constant(isEditing ? .active : .inactive))
-                    // Barre de recherche visible par défaut quand il y a des conversations
-                    .searchable(text: $searchText, prompt: t("list.search"))
-                    .onAppear {
-                        // Force l'affichage du champ de recherche sans avoir à faire glisser
-                        searchActive = true
-                    }
-                }
-            }
-            // Barre du bas : cachée en mode modification, sinon bouton + Nouveau ou Supprimer sélection
-            .safeAreaInset(edge: .bottom) {
-                if !isEditing {
-                    newConversationButton
-                } else if !selection.isEmpty {
-                    HStack(spacing: 12) {
-                        if moveTargetProject != nil || !store.projects.isEmpty {
-                            Button {
-                                showMoveToProject = true
-                            } label: {
-                                Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
-                            }
-                            .buttonStyle(GradientCapsuleButtonStyle())
-                        }
-                        deleteSelectedButton
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-                    .background(.ultraThinMaterial)
-                }
-            }
-            .navigationTitle(t("list.title"))
-            .navigationDestination(for: ChatRoute.self) { route in
-                ChatView(
-                    conversationID: route.id,
-                    initialPrompt: route.prompt,
-                    store: store,
-                    tabBarHidden: $tabBarHidden
-                )
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .syntaxNewConversation)) { _ in
+            content
+        }
+        .searchable(text: $searchText, prompt: t("list.search"))
+        .navigationTitle(t("list.title"))
+        .navigationDestination(for: ChatRoute.self) { route in
+            ChatView(
+                conversationID: route.id,
+                initialPrompt: route.prompt,
+                store: store,
+                tabBarHidden: $tabBarHidden
+            )
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .syntaxNewConversation)) { _ in
+            openNewConversation()
+        }
+        .onAppear {
+            if UserDefaults.standard.bool(forKey: "pendingNewConversation") {
+                UserDefaults.standard.set(false, forKey: "pendingNewConversation")
                 openNewConversation()
             }
-            .onAppear {
-                if UserDefaults.standard.bool(forKey: "pendingNewConversation") {
-                    UserDefaults.standard.set(false, forKey: "pendingNewConversation")
-                    openNewConversation()
+        }
+        .toolbar { editToolbar }
+        .safeAreaInset(edge: .bottom) { bottomBar }
+        .alert(t("common.rename"), isPresented: Binding(
+            get: { renameID != nil },
+            set: { if !$0 { renameID = nil } }
+        )) {
+            TextField(t("common.rename"), text: $newTitle)
+            Button(t("common.save")) {
+                if let id = renameID {
+                    store.rename(id, to: newTitle)
+                    ToastCenter.shared.show(.success, t("toast.renamed"))
+                    Haptics.play(.success)
                 }
+                renameID = nil
             }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(isEditing ? t("list.done") : t("list.edit")) {
-                        withAnimation {
-                            isEditing.toggle()
-                            if !isEditing { selection.removeAll() }
-                        }
-                        Haptics.play(.navigation)
-                    }
-                }
-            }
-            .alert(t("common.rename"), isPresented: Binding(
-                get: { renameID != nil },
-                set: { if !$0 { renameID = nil } }
-            )) {
-                TextField(t("common.rename"), text: $newTitle)
-                Button(t("common.save")) {
-                    if let id = renameID {
-                        store.rename(id, to: newTitle)
-                        ToastCenter.shared.show(.success, t("toast.renamed"))
-                        Haptics.play(.success)
-                    }
-                    renameID = nil
-                }
-                Button(t("common.cancel"), role: .cancel) { renameID = nil }
-            }
-            .confirmationDialog(t("common.delete"), isPresented: Binding(
-                get: { deleteID != nil },
-                set: { if !$0 { deleteID = nil } }
-            ), titleVisibility: .visible) {
-                Button(t("common.delete"), role: .destructive) {
-                    if let id = deleteID {
-                        withAnimation { store.delete(id) }
-                        ToastCenter.shared.show(.info, t("toast.deleted"))
-                        Haptics.play(.warning)
-                    }
-                    deleteID = nil
-                }
-                Button(t("common.cancel"), role: .cancel) {}
-            }
-            .confirmationDialog(t("list.delete.selected"), isPresented: $showDeleteSelected, titleVisibility: .visible) {
-                Button(t("common.delete"), role: .destructive) {
-                    withAnimation { store.delete(selection) }
-                    ToastCenter.shared.show(.info, t("toast.deleted.plural"))
+            Button(t("common.cancel"), role: .cancel) { renameID = nil }
+        }
+        .confirmationDialog(t("common.delete"), isPresented: Binding(
+            get: { deleteID != nil },
+            set: { if !$0 { deleteID = nil } }
+        ), titleVisibility: .visible) {
+            Button(t("common.delete"), role: .destructive) {
+                if let id = deleteID {
+                    withAnimation { store.delete(id) }
+                    ToastCenter.shared.show(.info, t("toast.deleted"))
                     Haptics.play(.warning)
+                }
+                deleteID = nil
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        }
+        .confirmationDialog(t("list.delete.selected"), isPresented: $showDeleteSelected, titleVisibility: .visible) {
+            Button(t("common.delete"), role: .destructive) {
+                withAnimation { store.delete(selection) }
+                ToastCenter.shared.show(.info, t("toast.deleted.plural"))
+                Haptics.play(.warning)
+                selection.removeAll()
+                isEditing = false
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        }
+        .confirmationDialog("Déplacer vers un projet", isPresented: $showMoveToProject, titleVisibility: .visible) {
+            ForEach(store.projects) { project in
+                Button(project.name) {
+                    store.addConversations(Array(selection), to: project.id)
                     selection.removeAll()
                     isEditing = false
+                    showMoveToProject = false
                 }
-                Button(t("common.cancel"), role: .cancel) {}
             }
-            .confirmationDialog("Déplacer vers un projet", isPresented: $showMoveToProject, titleVisibility: .visible) {
-                ForEach(store.projects) { project in
-                    Button(project.name) {
-                        store.addConversations(Array(selection), to: project.id)
-                        selection.removeAll()
-                        isEditing = false
-                        showMoveToProject = false
+            Button(t("common.cancel"), role: .cancel) {}
+        }
+    }
+
+    // MARK: - Sous-vues extraites (pour alléger le type-checker)
+
+    @ViewBuilder
+    private var content: some View {
+        Group {
+            if store.visible.isEmpty {
+                emptyState
+            } else {
+                conversationList
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var conversationList: some View {
+        List(selection: isEditing ? $selection : .constant(Set<String>())) {
+            ForEach(sections) { section in
+                Section {
+                    ForEach(section.items) { conversation in
+                        row(conversation)
                     }
+                } header: {
+                    Text(section.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(nil)
                 }
-                Button(t("common.cancel"), role: .cancel) {}
+            }
+        }
+        .listStyle(.plain)
+        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+        .onAppear {
+            // Force l'affichage du champ de recherche sans avoir à faire glisser
+        }
+    }
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        if !isEditing {
+            newConversationButton
+        } else if !selection.isEmpty {
+            HStack(spacing: 12) {
+                if !store.projects.isEmpty {
+                    Button {
+                        showMoveToProject = true
+                    } label: {
+                        Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+                    }
+                    .buttonStyle(GradientCapsuleButtonStyle())
+                }
+                deleteSelectedButton
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    @ViewBuilder
+    private var editToolbar: some View {
+        ToolbarItem(placement: .primaryAction) {
+            Button(isEditing ? t("list.done") : t("list.edit")) {
+                withAnimation {
+                    isEditing.toggle()
+                    if !isEditing { selection.removeAll() }
+                }
+                Haptics.play(.navigation)
             }
         }
     }
