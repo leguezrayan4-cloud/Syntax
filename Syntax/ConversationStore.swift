@@ -169,7 +169,7 @@ final class ConversationStore: ObservableObject {
         Task { await push() }
 
         // Annuler les générations en cours pour ces conversations
-        for convId in cancelGenerations {
+        for convId in ids {
             Task { await cancelGenerationForConversation(convId) }
         }
     }
@@ -194,6 +194,45 @@ final class ConversationStore: ObservableObject {
         }
     }
 
+    /// Supprime les messages qui suivent un index (utilisé quand on renvoie un message édité).
+    func truncate(_ id: String, after messageIndex: Int) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }),
+              conversations[index].messages.count > messageIndex + 1 else { return }
+        conversations[index].messages.removeSubrange((messageIndex + 1)...)
+        conversations[index].updatedAt = Date()
+        sortAndSave()
+        Task { await push() }
+    }
+
+    func toggleLock(_ id: String) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[index].locked.toggle()
+        conversations[index].updatedAt = Date()
+        sortAndSave()
+        Task { await push() }
+    }
+
+    /// Fusion d'une sauvegarde : pour chaque conversation, la version la plus récente gagne.
+    func mergeBackup(conversations incoming: [Conversation], projects incomingProjects: [Project]) {
+        var byId = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
+        for remote in incoming {
+            if let local = byId[remote.id] {
+                if remote.updatedAt > local.updatedAt { byId[remote.id] = remote }
+            } else {
+                byId[remote.id] = remote
+            }
+        }
+        conversations = Self.ordered(Array(byId.values))
+        var projectById = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+        for project in incomingProjects where projectById[project.id] == nil {
+            projectById[project.id] = project
+        }
+        projects = Array(projectById.values).sorted { $0.createdAt > $1.createdAt }
+        save()
+        saveProjects()
+        Task { await push(); await pushProjects() }
+    }
+
     // MARK: - Projets
 
     func createProject(name: String) {
@@ -212,7 +251,7 @@ final class ConversationStore: ObservableObject {
         save()
         saveProjects()
         Task { await push() }
-        Task { await pushProjects() }
+        Task { try? await client().deleteProject(id) }
     }
 
     func addConversations(_ conversationIds: [String], to projectId: String) {
@@ -235,9 +274,6 @@ final class ConversationStore: ObservableObject {
     func toggleProjectShared(_ id: String) {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
         projects[index].isShared.toggle()
-        if projects[index].isShared && !projects[index].members.contains("local-user") {
-            projects[index].members.append("local-user")
-        }
         saveProjects()
         Task { await pushProjects() }
     }
@@ -250,30 +286,49 @@ final class ConversationStore: ObservableObject {
         Task { await pushProjects() }
     }
 
-    func addMember(_ userId: String, to projectId: String) {
-        let clean = userId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty,
-              let index = projects.firstIndex(where: { $0.id == projectId }),
-              !projects[index].members.contains(clean),
-              !projects[index].banned.contains(clean) else { return }
-        projects[index].members.append(clean)
-        saveProjects()
-        Task { await pushProjects() }
+    /// Exécute une action de compte (membres, rôles) puis relit les projets du serveur.
+    private func accountAction(_ work: @escaping (SyntaxServerClient) async throws -> Void) {
+        Task {
+            do {
+                try await work(client())
+                await pullProjects()
+            } catch {
+                ToastCenter.shared.show(.error, error.localizedDescription)
+            }
+        }
     }
 
     func removeMember(_ userId: String, from projectId: String) {
-        guard let index = projects.firstIndex(where: { $0.id == projectId }) else { return }
-        projects[index].members.removeAll { $0 == userId }
-        saveProjects()
-        Task { await pushProjects() }
+        accountAction { try await $0.removeMember(projectId: projectId, userId: userId) }
     }
 
     func banMember(_ userId: String, from projectId: String) {
-        guard let index = projects.firstIndex(where: { $0.id == projectId }) else { return }
-        projects[index].members.removeAll { $0 == userId }
-        if !projects[index].banned.contains(userId) { projects[index].banned.append(userId) }
-        saveProjects()
-        Task { await pushProjects() }
+        accountAction { try await $0.banMember(projectId: projectId, userId: userId) }
+    }
+
+    func setMemberRole(_ userId: String, in projectId: String, role: String) {
+        accountAction { try await $0.setMemberRole(projectId: projectId, userId: userId, role: role) }
+    }
+
+    func createInvitation(projectId: String, role: String) async throws -> String {
+        try await client().createInvitation(projectId: projectId, role: role)
+    }
+
+    /// Rejoindre un projet avec un code d'invitation, puis relire les données.
+    func acceptInvitation(code: String) async throws {
+        try await client().acceptInvitation(code: code)
+        await pull()
+    }
+
+    func pushNow() async {
+        await push()
+    }
+
+    /// Lien public en lecture seule pour une conversation (la conversation est envoyée avant).
+    func createShareLink(_ conversationId: String) async throws -> URL {
+        let path = try await client().createShareLink(conversationId: conversationId)
+        guard let url = URL(string: ServerCredentials.baseURL + path) else { throw SyntaxServerError.badURL }
+        return url
     }
 
     // MARK: - Synchronisation serveur
@@ -313,6 +368,7 @@ final class ConversationStore: ObservableObject {
         do {
             let remote = try await client().fetchConversations()
             reconcile(with: remote)
+            await pullProjects()
             lastSyncError = nil
         } catch {
             lastSyncError = error.localizedDescription
@@ -382,25 +438,27 @@ final class ConversationStore: ObservableObject {
     private func pushProjects() async {
         guard ServerCredentials.isConfigured else { return }
         do {
-            let merged = try await client().pushProjects(projects)
-            reconcileProjects(with: merged)
+            let remote = try await client().putProjects(projects)
+            applyServerProjects(remote)
         } catch {
-            // Ignore hors-ligne
+            // Hors ligne : les projets restent locaux et seront renvoyés plus tard.
         }
     }
 
-    private func reconcileProjects(with remote: [Project]) {
-        var byId = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
-        for remoteProj in remote {
-            if let local = byId[remoteProj.id] {
-                if remoteProj.createdAt >= local.createdAt {
-                    byId[remoteProj.id] = remoteProj
-                }
-            } else {
-                byId[remoteProj.id] = remoteProj
-            }
+    /// Relit les projets du serveur (membres, rôles, partages faits par d'autres).
+    func pullProjects() async {
+        guard ServerCredentials.isConfigured else { return }
+        if let remote = try? await client().fetchProjects() {
+            applyServerProjects(remote)
         }
-        projects = Array(byId.values).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Le serveur fait foi pour les membres et les rôles. Les projets jamais envoyés
+    /// (créés hors ligne) sont gardés pour être renvoyés.
+    private func applyServerProjects(_ remote: [Project]) {
+        let remoteIds = Set(remote.map(\.id))
+        let unsent = projects.filter { !remoteIds.contains($0.id) && $0.ownerId == "local-user" }
+        projects = remote + unsent
         saveProjects()
     }
 }

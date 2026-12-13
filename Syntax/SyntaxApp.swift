@@ -61,7 +61,7 @@ struct SyntaxApp: App {
             .onAppear {
                 Notifier.requestPermission()
                 sync.start()
-                // Face ID : verrouillage au prochain lancement (pas immédiat à l'activation)
+                // Face ID : le verrou ne s'applique qu'au lancement de l'app.
                 lock.lockIfNeeded()
                 Connectivity.shared.start { online in
                     guard online else { return }
@@ -73,16 +73,18 @@ struct SyntaxApp: App {
                 }
             }
             .onChange(of: scenePhase) { phase in
-                switch phase {
-                case .background:
-                    lock.lockIfNeeded()
-                case .active:
-                    // Déverrouillage : Face ID demandé à chaque lancement
-                    lock.lockIfNeeded()
-                    Task { await OfflineQueue.shared.flush(store: store) }
-                default:
-                    break
+                // Pas de re-verrouillage ici : sinon Face ID se redemande en boucle
+                // à chaque retour au premier plan. On resynchronise seulement.
+                if phase == .active {
+                    Task {
+                        await store.pull()
+                        await OfflineQueue.shared.flush(store: store)
+                    }
                 }
+            }
+            .onChange(of: selectedTab) { tab in
+                // Dans les réglages, on ne considère plus la conversation comme lue.
+                if tab != 0 { ChatPresence.openConversationID = nil }
             }
         }
     }

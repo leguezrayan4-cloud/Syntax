@@ -27,6 +27,8 @@ struct ConversationListView: View {
     @State private var showMoveToProject = false
     @State private var showNewProject = false
     @State private var newProjectName = ""
+    @State private var showJoin = false
+    @State private var joinCode = ""
     @State private var projectRenameID: String?
     @State private var projectRenameName = ""
     @State private var projectDeleteID: String?
@@ -112,6 +114,16 @@ struct ConversationListView: View {
                     prompt: t("list.search")
                 )
                 .navigationTitle(t("list.title"))
+                .task {
+                    // Actualisation directe : on relit le serveur toutes les 20 s tant que la liste est ouverte.
+                    while !Task.isCancelled {
+                        await store.pull()
+                        try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    }
+                }
+                .refreshable {
+                    await store.pull()
+                }
                 .navigationDestination(for: AppRoute.self) { route in
                     switch route {
                     case .chat(let chat):
@@ -159,6 +171,25 @@ struct ConversationListView: View {
                         renameID = nil
                     }
                     Button(t("common.cancel"), role: .cancel) { renameID = nil }
+                }
+                .alert("Rejoindre un projet", isPresented: $showJoin) {
+                    TextField("Code d'invitation", text: $joinCode)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Rejoindre") {
+                        let code = joinCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                        joinCode = ""
+                        Task {
+                            do {
+                                try await store.acceptInvitation(code: code)
+                                ToastCenter.shared.show(.success, "Projet rejoint")
+                                Haptics.play(.success)
+                            } catch {
+                                ToastCenter.shared.show(.error, error.localizedDescription)
+                            }
+                        }
+                    }
+                    Button(t("common.cancel"), role: .cancel) { joinCode = "" }
                 }
                 .alert("Nouveau projet", isPresented: $showNewProject) {
                     TextField("Nom du projet", text: $newProjectName)
@@ -234,6 +265,11 @@ struct ConversationListView: View {
                         showNewProject = true
                     } label: {
                         Label("Nouveau projet", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        showJoin = true
+                    } label: {
+                        Label("Rejoindre un projet", systemImage: "person.badge.key")
                     }
                 } header: {
                     Text("Projets")
@@ -378,6 +414,11 @@ struct ConversationListView: View {
         }
         .tag(conversation.id)
         .contextMenu {
+            Button {
+                store.toggleLock(conversation.id)
+            } label: {
+                Label(conversation.locked ? "Déverrouiller la conversation" : "Verrouiller la conversation", systemImage: conversation.locked ? "lock.open" : "lock")
+            }
             Button {
                 store.togglePin(conversation.id)
             } label: {

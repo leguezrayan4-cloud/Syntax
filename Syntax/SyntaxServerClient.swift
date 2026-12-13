@@ -62,6 +62,10 @@ struct SyntaxServerClient {
         req.setValue(modelTier.headerValue, forHTTPHeaderField: "X-Syntax-Model")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(AppConfig.ngrokSkipWarning, forHTTPHeaderField: "ngrok-skip-browser-warning")
+        // Si un compte est connecté, le serveur identifie l'utilisateur par ce jeton.
+        if let token = AccountKeychain.token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         return req
     }
 

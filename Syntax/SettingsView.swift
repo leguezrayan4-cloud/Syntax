@@ -78,6 +78,14 @@ struct SettingsView: View {
             List {
                 // Général
                 Section {
+                    NavigationLink(destination: AccountSettingsView()) {
+                        Label("Compte et connexion", systemImage: "person.crop.circle")
+                    }
+                } footer: {
+                    Text("Connecte-toi pour retrouver tes projets partagés et tes liens.")
+                }
+
+                Section {
                     NavigationLink(destination: GeneralSettingsView()) {
                         Label("Général", systemImage: "gear")
                     }
@@ -254,6 +262,9 @@ private struct AccessibilitySettingsView: View {
     @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
     @AppStorage(AppSettings.textSizeKey) private var textSize = TextSizeOption.system.rawValue
     @AppStorage(AppSettings.faceIDKey) private var faceIDEnabled = false
+    @AppStorage(InputSize.key) private var inputSizeLevel = 1
+    @AppStorage(ToastCenter.enabledKey) private var toastsEnabled = true
+    @AppStorage(ToastCenter.durationKey) private var toastDuration: Double = 3
 
     var body: some View {
         List {
@@ -269,22 +280,16 @@ private struct AccessibilitySettingsView: View {
                     }
                 }
 
-                // Face ID : demander confirmation avant d'activer le verrouillage
                 Toggle("Verrouiller avec Face ID", isOn: $faceIDEnabled)
-                    .onChange(of: faceIDEnabled) { enabled in
-                        if enabled {
-                            // Demander Face ID pour confirmer l'activation
-                            FaceIDAuth.authenticate(reason: "Confirmer l'activation du verrouillage Face ID") { success in
-                                if !success {
-                                    faceIDEnabled = false
-                                } else {
-                                    Haptics.play(.importantAction)
-                                }
-                            }
-                        } else {
-                            Haptics.play(.importantAction)
-                        }
-                    }
+
+                Toggle("Afficher les messages temporaires", isOn: $toastsEnabled)
+                Stepper("Durée des messages : \(Int(toastDuration)) s", value: $toastDuration, in: 1...10)
+
+                Picker("Taille des boutons de saisie", selection: $inputSizeLevel) {
+                    Text("Petite").tag(0)
+                    Text("Normale").tag(1)
+                    Text("Grande").tag(2)
+                }
             } header: {
                 Text(t("settings.accessibility"))
             } footer: {
@@ -309,6 +314,10 @@ private struct AppearanceSettingsView: View {
                     }
                 }
                 .pickerStyle(.inline)
+
+                NavigationLink(destination: AIFontPickerView()) {
+                    Label("Police des réponses de l'IA", systemImage: "textformat")
+                }
 
                 // Paramètre pour afficher/masquer la barre du bas dans une conversation
                 Toggle("Masquer la barre du bas dans les conversations", isOn: Binding(
@@ -370,6 +379,8 @@ private struct ConversationsSettingsView: View {
             } footer: {
                 Text("Quand cette option est activée, la barre 'Chat et Réglages' reste visible dans une conversation. Sinon, elle disparaît.")
             }
+            BackupSettingsSection()
+            PromptsSettingsSection()
         }
         .navigationTitle("Conversations")
         .navigationBarTitleDisplayMode(.inline)

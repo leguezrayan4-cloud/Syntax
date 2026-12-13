@@ -32,6 +32,11 @@ struct ChatView: View {
     @State private var didAutoSend = false
     @State private var editingMessageId: UUID?
     @State private var editText = ""
+    @State private var chatLocked = false
+    @State private var showPrompts = false
+    @State private var shareLink: SharePayload?
+    @State private var dictationBase = ""
+    @ObservedObject private var connectivity = Connectivity.shared
 
     // Défilement : le bouton « retour en bas » et le suivi automatique.
     @State private var viewportHeight: CGFloat = 0
@@ -71,7 +76,7 @@ struct ChatView: View {
 
     private var canSend: Bool {
         let hasText = !input.trimmingCharacters(in: .whitespaces).isEmpty
-        return (hasText || !pendingImages.isEmpty || !pendingFiles.isEmpty) && !session.busy
+        return (hasText || !pendingImages.isEmpty || !pendingFiles.isEmpty || speech.isRecording) && !session.busy
     }
 
     private var isEditingMessage: Bool {
@@ -113,11 +118,21 @@ struct ChatView: View {
             inputBar
         }
         .background(Theme.background.ignoresSafeArea())
+        .overlay {
+            if chatLocked {
+                chatLockOverlay
+            }
+        }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showPrompts = true
+                } label: {
+                    Image(systemName: "text.quote")
+                }
                 if !attachmentEntries.isEmpty {
                     Button {
                         showAttachments = true
@@ -131,6 +146,11 @@ struct ChatView: View {
                         showRename = true
                     } label: {
                         Label(t("common.rename"), systemImage: "pencil")
+                    }
+                    Button {
+                        shareReadOnly()
+                    } label: {
+                        Label("Partager en lecture seule", systemImage: "link")
                     }
                     Button {
                         showExportFormat = true
@@ -150,6 +170,11 @@ struct ChatView: View {
         }
         .onAppear {
             tabBarHidden = true
+            ChatPresence.openConversationID = conversationID
+            if conversation?.locked == true {
+                chatLocked = true
+                Task { await unlockChat() }
+            }
             Task {
                 await session.resumeIfNeeded()
                 if let prompt = initialPrompt, !didAutoSend, !session.busy {
@@ -160,6 +185,9 @@ struct ChatView: View {
         }
         .onDisappear {
             tabBarHidden = false
+            if ChatPresence.openConversationID == conversationID {
+                ChatPresence.openConversationID = nil
+            }
             speech.stop()
             Speaker.stop()
         }
@@ -168,8 +196,19 @@ struct ChatView: View {
                 Task { await session.resumeIfNeeded() }
             }
         }
+        .sheet(item: $shareLink) { payload in
+            ShareSheet(items: payload.items)
+        }
         .sheet(item: $sharePayload) { payload in
             ShareSheet(items: payload.items)
+        }
+        .sheet(isPresented: $showPrompts) {
+            NavigationStack {
+                PromptsView(onPick: { prompt in
+                    insertPrompt(prompt)
+                    showPrompts = false
+                })
+            }
         }
         .sheet(isPresented: $showAttachments) {
             AttachmentsSheet(entries: attachmentEntries)
@@ -190,10 +229,9 @@ struct ChatView: View {
             handleFileResult(result)
         }
         .onChange(of: speech.transcript) { value in
-            if speech.isRecording, !value.isEmpty {
-                input = input + value
-                speech.resetTranscript()
-            }
+            // Le texte dicté remplace la partie en cours, sans jamais dupliquer ce qui était déjà écrit.
+            guard speech.isRecording else { return }
+            input = composedDictation(value)
         }
         .alert(t("common.rename"), isPresented: $showRename) {
             TextField(t("common.rename"), text: $newTitle)
@@ -368,6 +406,19 @@ struct ChatView: View {
         .padding(.horizontal, 20)
     }
 
+    /// Envoie la conversation au serveur, puis crée un lien public en lecture seule.
+    private func shareReadOnly() {
+        Task {
+            do {
+                await store.pushNow()
+                let url = try await store.createShareLink(conversationID)
+                shareLink = SharePayload(items: [url])
+            } catch {
+                ToastCenter.shared.show(.error, error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - Export
 
     private func exportAsText() {
@@ -399,6 +450,11 @@ struct ChatView: View {
                     .foregroundStyle(.orange)
             }
             Spacer()
+            if !connectivity.isOnline {
+                Label("Hors ligne", systemImage: "wifi.slash")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
             if speech.isRecording {
                 Label("Dictée…", systemImage: "waveform")
                     .font(.caption2)
@@ -418,7 +474,8 @@ struct ChatView: View {
     // MARK: - Saisie
 
     private var inputBar: some View {
-        VStack(spacing: 8) {
+        let s = InputSize.scale()
+        return VStack(spacing: 8) {
             if !pendingImages.isEmpty || !pendingFiles.isEmpty {
                 pendingPreview
             }
@@ -428,9 +485,9 @@ struct ChatView: View {
                     showAttachChoice = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 15 * s, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 34 * s, height: 34 * s)
                         .background(Circle().fill(Color.white.opacity(0.1)))
                 }
 
@@ -449,23 +506,31 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 32 * s, height: 32 * s)
                             .background(Circle().fill(Color.red.opacity(0.8)))
                     }
                     Button {
-                        if let editingId = editingMessageId {
-                            store.editMessage(conversationId: conversationID, messageId: editingId, newText: editText)
-                        }
+                        let text = editText
                         editText = ""
                         editingMessageId = nil
+                        // Le message édité est renvoyé à l'IA, qui adapte sa réponse.
+                        Task { await session.editAndResend(messageId: editingId, text: text) }
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 14 * s, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 34 * s, height: 34 * s)
                             .background(Circle().fill(Theme.accent))
                     }
-                    .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canConfirmEdit)
+                } else if speech.isRecording {
+                    // Pendant la dictée, la zone affiche le signal capté, comme une piste audio.
+                    DictationWaveform(levels: speech.levels)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
                 } else {
                     TextField(t("chat.placeholder"), text: $input, axis: .vertical)
                         .focused($inputFocused)
@@ -474,15 +539,23 @@ struct ChatView: View {
                         .padding(.vertical, 10)
                         .background(Capsule().fill(Color.white.opacity(0.08)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                }
 
+                if !isEditingMessage {
+                    // Micro : démarre la dictée, puis devient un carré qui l'arrête sans envoyer.
                     Button {
-                        speech.toggle()
+                        if speech.isRecording {
+                            speech.stop()
+                        } else {
+                            dictationBase = input
+                            speech.toggle()
+                        }
                         Haptics.play(.navigation)
                     } label: {
                         Image(systemName: speech.isRecording ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 15 * s, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 34 * s, height: 34 * s)
                             .background(Circle().fill(speech.isRecording ? Color.red : Color.white.opacity(0.1)))
                     }
 
@@ -494,12 +567,13 @@ struct ChatView: View {
                             ZStack {
                                 Circle().fill(Color.white.opacity(0.14))
                                 Image(systemName: "stop.fill")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(.system(size: 13 * s, weight: .bold))
                                     .foregroundStyle(.white)
                             }
-                            .frame(width: 36, height: 36)
+                            .frame(width: 36 * s, height: 36 * s)
                         }
                     } else {
+                        // Flèche unique : pendant la dictée, elle arrête, transcrit et envoie.
                         Button(action: sendCurrent) {
                             ZStack {
                                 Circle().fill(Color.white.opacity(0.1))
@@ -507,10 +581,10 @@ struct ChatView: View {
                                     .fill(Theme.gradient)
                                     .opacity(canSend ? 1 : 0)
                                 Image(systemName: "arrow.up")
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(.system(size: 15 * s, weight: .bold))
                                     .foregroundStyle(canSend ? Color.white : Color.secondary)
                             }
-                            .frame(width: 36, height: 36)
+                            .frame(width: 36 * s, height: 36 * s)
                             .animation(.easeInOut(duration: 0.2), value: canSend)
                         }
                         .disabled(!canSend)
@@ -566,6 +640,10 @@ struct ChatView: View {
     }
 
     private func sendCurrent() {
+        if speech.isRecording {
+            speech.stop()
+            input = composedDictation(speech.transcript)
+        }
         let text = input
         let images = pendingImages
         let files = pendingFiles
@@ -573,9 +651,57 @@ struct ChatView: View {
         pendingImages = []
         pendingFiles = []
         inputFocused = false
-        speech.stop()
         speech.resetTranscript()
         Task { await session.send(text, images: images, files: files) }
+    }
+
+    /// Texte de la saisie avant la dictée, suivi de ce qui vient d'être dicté.
+    private func composedDictation(_ spoken: String) -> String {
+        if spoken.isEmpty { return dictationBase }
+        if dictationBase.isEmpty { return spoken }
+        return dictationBase.hasSuffix(" ") ? dictationBase + spoken : dictationBase + " " + spoken
+    }
+
+    private var canConfirmEdit: Bool {
+        let hasText = !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let original = messages.first(where: { $0.id == editingMessageId })
+        let hasAttachments = !(original?.images ?? []).isEmpty || !(original?.files ?? []).isEmpty
+        return hasText || hasAttachments
+    }
+
+    private func insertPrompt(_ prompt: SavedPrompt) {
+        if input.isEmpty {
+            input = prompt.text
+        } else {
+            input += (input.hasSuffix(" ") || input.hasSuffix("\n")) ? prompt.text : " " + prompt.text
+        }
+    }
+
+    private var chatLockOverlay: some View {
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(Theme.gradient)
+                Text("Conversation verrouillée")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                Button {
+                    Task { await unlockChat() }
+                } label: {
+                    Label("Déverrouiller", systemImage: "faceid")
+                }
+                .buttonStyle(GradientCapsuleButtonStyle())
+                .frame(maxWidth: 240)
+            }
+        }
+    }
+
+    private func unlockChat() async {
+        if await ChatLock.authenticate() {
+            chatLocked = false
+        }
     }
 
     /// Ajoute des photos, vidéos (photothèque) à la saisie, dans la limite de 4 éléments.
@@ -660,6 +786,7 @@ struct ChatView: View {
             }
             if !session.draft.isEmpty {
                 MarkdownView(text: session.draft)
+                    .font(AIFont.current.font(size: 16))
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08)))
             }
@@ -707,7 +834,7 @@ struct ChatView: View {
                 if message.role == .assistant { Spacer(minLength: 40) }
             }
 
-            if !isEditingMessage && (!message.text.isEmpty || message.activities?.isEmpty == false) {
+            if !isEditingMessage {
                 actionBar(message)
             }
         }
@@ -743,6 +870,7 @@ struct ChatView: View {
     private func textContent(_ message: DisplayMessage) -> some View {
         if message.role == .assistant {
             MarkdownView(text: message.text)
+                .font(AIFont.current.font(size: 16))
                 .textSelection(.enabled)
         } else {
             Text(message.text)

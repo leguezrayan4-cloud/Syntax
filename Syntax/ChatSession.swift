@@ -142,6 +142,18 @@ final class ChatSession: ObservableObject {
         }
     }
 
+    /// Modifie un message utilisateur puis renvoie la conversation à l'IA :
+    /// les réponses qui suivaient sont retirées et remplacées par une nouvelle.
+    func editAndResend(messageId: UUID, text: String) async {
+        guard !busy, let conversation = store.conversation(conversationID),
+              let index = conversation.messages.firstIndex(where: { $0.id == messageId }),
+              conversation.messages[index].role == .user else { return }
+        store.editMessage(conversationId: conversationID, messageId: messageId, newText: text)
+        store.truncate(conversationID, after: index)
+        replacingMessageId = nil
+        await dispatch(history: history())
+    }
+
     /// Reprend l'affichage d'une génération active, ou récupère la réponse
     /// d'une génération terminée pendant que l'app était fermée.
     func resumeIfNeeded() async {
@@ -313,7 +325,9 @@ final class ChatSession: ObservableObject {
         switch status {
         case "done":
             Haptics.play(.success)
-            NotificationPrefs.notifyIfEnabled(kind: .reply, title: "Syntax a répondu", body: text)
+            if shouldNotify {
+                NotificationPrefs.notifyIfEnabled(kind: .reply, title: "Syntax a répondu", body: text)
+            }
             ToastCenter.shared.show(.success, "Réponse reçue")
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
         case "cancelled":
@@ -328,7 +342,15 @@ final class ChatSession: ObservableObject {
 
     /// Enregistre la réponse : remplace la réponse ciblée si c'est une régénération,
     /// sinon ajoute un nouveau message.
+    /// Vrai seulement si l'utilisateur ne regarde pas déjà cette conversation
+    /// et qu'elle n'a pas été supprimée entre-temps.
+    private var shouldNotify: Bool {
+        guard let conversation = store.conversation(conversationID), !conversation.deleted else { return false }
+        return ChatPresence.openConversationID != conversationID
+    }
+
     private func saveAssistant(text: String, activities: [ActivityLine]) {
+        guard store.conversation(conversationID)?.deleted != true else { return }
         let lines: [ActivityLine]? = activities.isEmpty ? nil : activities
 
         if let target = replacingMessageId {
@@ -384,7 +406,9 @@ final class ChatSession: ObservableObject {
         let message = error.errorDescription ?? "Erreur inconnue."
         errorText = message
         Haptics.play(.error)
-        NotificationPrefs.notifyIfEnabled(kind: .error, title: "Syntax n'a pas pu répondre", body: message)
+        if shouldNotify {
+            NotificationPrefs.notifyIfEnabled(kind: .error, title: "Syntax n'a pas pu répondre", body: message)
+        }
         ToastCenter.shared.show(.error, message)
     }
 

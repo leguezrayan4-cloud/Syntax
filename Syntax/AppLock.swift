@@ -17,6 +17,7 @@ final class AppLock: ObservableObject {
         UserDefaults.standard.bool(forKey: AppSettings.faceIDKey)
     }
 
+    /// Appelé une seule fois au lancement de l'app.
     func lockIfNeeded() {
         locked = isEnabled
     }

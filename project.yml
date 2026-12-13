@@ -28,6 +28,11 @@ targets:
         NSSpeechRecognitionUsageDescription: "La reconnaissance vocale transforme ta voix en texte dans Syntax."
         NSFaceIDUsageDescription: "Face ID verrouille l'accès à tes conversations Syntax."
         NSPhotoLibraryUsageDescription: "Tu peux joindre des photos à tes messages dans Syntax."
+        UIAppFonts:
+          - Nunito-Regular.ttf
+          - EduVICWANTHand-Regular.ttf
+          - RobotoSlab-Regular.ttf
+          - JetBrainsMono-Regular.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.leguezrayan.Syntax

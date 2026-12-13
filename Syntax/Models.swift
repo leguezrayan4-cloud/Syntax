@@ -199,8 +199,10 @@ struct Conversation: Identifiable, Codable, Equatable {
     var projectId: String? = nil
     /// Dernière interaction (envoi ou modification) : pilote le libellé « Il y a … ».
     var lastInteractionAt: Date = Date()
+    /// Conversation verrouillée : Face ID demandé avant de l'ouvrir.
+    var locked: Bool = false
 
-    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone, projectId, lastInteractionAt }
+    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone, projectId, lastInteractionAt, locked }
 
     init(
         id: String = UUID().uuidString,
@@ -231,6 +233,7 @@ struct Conversation: Identifiable, Codable, Equatable {
         autoTitleDone = (try? c.decode(Bool.self, forKey: .autoTitleDone)) ?? false
         projectId = try? c.decode(String.self, forKey: .projectId)
         lastInteractionAt = (try? c.decode(Date.self, forKey: .lastInteractionAt)) ?? updatedAt
+        locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
     }
 }
 
@@ -323,19 +326,53 @@ struct CustomProfile: Codable, Equatable {
 }
 
 /// Projet regroupant des conversations. `members` et `isShared` servent au partage.
+/// Membre d'un projet, tel que renvoyé par le serveur.
+struct ProjectMember: Identifiable, Codable, Equatable {
+    var id: String
+    var name: String
+    var role: String
+
+    init(id: String, name: String, role: String = "reader") {
+        self.id = id
+        self.name = name
+        self.role = role
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? ""
+        name = (try? c.decode(String.self, forKey: .name)) ?? id
+        role = (try? c.decode(String.self, forKey: .role)) ?? "reader"
+    }
+
+    var roleTitle: String {
+        switch role {
+        case "owner": return "Propriétaire"
+        case "admin": return "Administrateur"
+        case "editor": return "Éditeur"
+        case "commenter": return "Commentateur"
+        default: return "Lecteur"
+        }
+    }
+}
+
+/// Projet regroupant des conversations. Les membres et le rôle de l'utilisateur
+/// viennent du serveur ; un projet créé hors ligne a `ownerId == "local-user"`
+/// tant qu'il n'a pas été envoyé.
 struct Project: Identifiable, Codable, Equatable {
     var id: String
     var name: String
     var isShared: Bool
-    var members: [String]
+    var members: [ProjectMember]
     var ownerId: String
     var createdAt: Date
-    /// Personnes bannies : elles ne peuvent plus être ajoutées au projet.
-    var banned: [String] = []
+    var banned: [ProjectMember] = []
+    /// Rôle de l'utilisateur courant dans ce projet.
+    var role: String = "owner"
 
-    enum CodingKeys: String, CodingKey { case id, name, isShared, members, ownerId, createdAt, banned }
+    enum CodingKeys: String, CodingKey { case id, name, isShared, members, ownerId, createdAt, banned, role }
 
-    init(id: String = UUID().uuidString, name: String, isShared: Bool = false, members: [String] = [], ownerId: String = "local-user", createdAt: Date = Date()) {
+    init(id: String = UUID().uuidString, name: String, isShared: Bool = false, members: [ProjectMember] = [], ownerId: String = "local-user", createdAt: Date = Date()) {
         self.id = id
         self.name = name
         self.isShared = isShared
@@ -349,9 +386,13 @@ struct Project: Identifiable, Codable, Equatable {
         id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
         name = (try? c.decode(String.self, forKey: .name)) ?? "Projet"
         isShared = (try? c.decode(Bool.self, forKey: .isShared)) ?? false
-        members = (try? c.decode([String].self, forKey: .members)) ?? []
+        members = (try? c.decode([ProjectMember].self, forKey: .members)) ?? []
         ownerId = (try? c.decode(String.self, forKey: .ownerId)) ?? "local-user"
         createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
-        banned = (try? c.decode([String].self, forKey: .banned)) ?? []
+        banned = (try? c.decode([ProjectMember].self, forKey: .banned)) ?? []
+        role = (try? c.decode(String.self, forKey: .role)) ?? "owner"
     }
+
+    /// Peut gérer le projet (renommer, inviter, exclure, partager).
+    var canManage: Bool { role == "owner" || role == "admin" }
 }

@@ -152,11 +152,13 @@ struct AttachmentsSheet: View {
 }
 
 /// Visionneuse plein écran : photo (avec zoom), vidéo ou document texte.
+/// Une icône permet de partager le fichier (copier, Enregistrer, etc.).
 struct AttachmentViewer: View {
     let entry: AttachmentEntry
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var documentText: String?
+    @State private var showShare = false
 
     var body: some View {
         NavigationStack {
@@ -166,12 +168,29 @@ struct AttachmentViewer: View {
                 .navigationTitle(entry.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .cancellationAction) {
                         Button("Fermer") { dismiss() }
                     }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showShare = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                    }
+                }
+                .sheet(isPresented: $showShare) {
+                    ShareSheet(items: shareItems)
                 }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var shareItems: [Any] {
+        switch entry.kind {
+        case .image(let image): return [image]
+        case .video(let url), .document(let url): return [url]
+        }
     }
 
     @ViewBuilder

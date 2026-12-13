@@ -16,16 +16,18 @@ struct ProjectStatusBadge: View {
     }
 }
 
-/// Page d'un projet : statut de partage, membres, conversations du projet.
+/// Page d'un projet : partage, membres et rôles, invitations, conversations.
 struct ProjectDetailView: View {
     let projectId: String
     @ObservedObject var store: ConversationStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var newMember = ""
     @State private var showRename = false
     @State private var renameText = ""
     @State private var showDelete = false
+    @State private var inviteRole = "reader"
+    @State private var inviteCode: String?
+    @State private var inviteError: String?
 
     private var project: Project? {
         store.project(projectId)
@@ -51,43 +53,23 @@ struct ProjectDetailView: View {
                                 ProjectStatusBadge(isShared: project.isShared)
                             }
                         }
+                        .disabled(!project.canManage)
                     } footer: {
-                        Text("Les conversations du projet sont partagées avec les membres ajoutés.")
+                        Text(project.canManage
+                             ? "Quand le projet est partagé, ses conversations sont visibles par ses membres selon leur rôle."
+                             : "Seuls le propriétaire et les administrateurs peuvent changer le partage.")
                     }
 
-                    if project.isShared {
-                        Section {
-                            ForEach(project.members, id: \.self) { member in
-                                Label(member == "local-user" ? "Vous" : member, systemImage: "person.circle")
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        if member != "local-user" {
-                                            Button(role: .destructive) {
-                                                store.banMember(member, from: projectId)
-                                            } label: {
-                                                Label("Bannir", systemImage: "nosign")
-                                            }
-                                            Button {
-                                                store.removeMember(member, from: projectId)
-                                            } label: {
-                                                Label("Exclure", systemImage: "person.fill.xmark")
-                                            }
-                                            .tint(.orange)
-                                        }
-                                    }
-                            }
-                            HStack {
-                                TextField("Nom ou e-mail", text: $newMember)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                Button("Ajouter") {
-                                    store.addMember(newMember, to: projectId)
-                                    newMember = ""
-                                }
-                                .disabled(newMember.trimmingCharacters(in: .whitespaces).isEmpty)
-                            }
-                        } header: {
-                            Text("Membres")
+                    Section {
+                        ForEach(project.members) { member in
+                            memberRow(member, in: project)
                         }
+                    } header: {
+                        Text("Membres")
+                    }
+
+                    if project.canManage {
+                        inviteSection(for: project)
                     }
 
                     Section {
@@ -122,21 +104,25 @@ struct ProjectDetailView: View {
                 .listStyle(.insetGrouped)
                 .navigationTitle(project.name)
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Button {
-                                renameText = project.name
-                                showRename = true
+                    if project.canManage {
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu {
+                                Button {
+                                    renameText = project.name
+                                    showRename = true
+                                } label: {
+                                    Label(t("common.rename"), systemImage: "pencil")
+                                }
+                                if project.role == "owner" {
+                                    Button(role: .destructive) {
+                                        showDelete = true
+                                    } label: {
+                                        Label(t("common.delete"), systemImage: "trash")
+                                    }
+                                }
                             } label: {
-                                Label(t("common.rename"), systemImage: "pencil")
+                                Image(systemName: "ellipsis.circle")
                             }
-                            Button(role: .destructive) {
-                                showDelete = true
-                            } label: {
-                                Label(t("common.delete"), systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
                         }
                     }
                 }
@@ -160,6 +146,104 @@ struct ProjectDetailView: View {
             Button(t("common.cancel"), role: .cancel) {}
         } message: {
             Text("Les conversations du projet ne sont pas supprimées ; elles reviennent dans la liste principale.")
+        }
+    }
+
+    @ViewBuilder
+    private func memberRow(_ member: ProjectMember, in project: Project) -> some View {
+        HStack {
+            Label(member.name, systemImage: member.role == "owner" ? "crown" : "person.circle")
+            Spacer()
+            Text(member.roleTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if project.canManage && member.role != "owner" {
+                Button(role: .destructive) {
+                    store.banMember(member.id, from: projectId)
+                } label: {
+                    Label("Bannir", systemImage: "nosign")
+                }
+                Button {
+                    store.removeMember(member.id, from: projectId)
+                } label: {
+                    Label("Exclure", systemImage: "person.fill.xmark")
+                }
+                .tint(.orange)
+            }
+        }
+        .contextMenu {
+            if project.canManage && member.role != "owner" {
+                // Un administrateur ne peut pas changer le rôle d'un autre administrateur.
+                if project.role == "owner" || member.role != "admin" {
+                    Menu("Changer le rôle") {
+                        ForEach(roleOptions(for: project), id: \.value) { option in
+                            Button(option.title) {
+                                store.setMemberRole(member.id, in: projectId, role: option.value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private struct RoleOption: Hashable {
+        let value: String
+        let title: String
+    }
+
+    private func roleOptions(for project: Project) -> [RoleOption] {
+        var options: [RoleOption] = []
+        if project.role == "owner" {
+            options.append(RoleOption(value: "admin", title: "Administrateur"))
+        }
+        options.append(RoleOption(value: "editor", title: "Éditeur"))
+        options.append(RoleOption(value: "commenter", title: "Commentateur"))
+        options.append(RoleOption(value: "reader", title: "Lecteur"))
+        return options
+    }
+
+    private func inviteSection(for project: Project) -> some View {
+        Section {
+            Picker("Rôle de la personne", selection: $inviteRole) {
+                if project.role == "owner" {
+                    Text("Administrateur").tag("admin")
+                }
+                Text("Éditeur").tag("editor")
+                Text("Commentateur").tag("commenter")
+                Text("Lecteur").tag("reader")
+            }
+            Button {
+                Task {
+                    do {
+                        inviteCode = try await store.createInvitation(projectId: projectId, role: inviteRole)
+                        inviteError = nil
+                    } catch {
+                        inviteError = error.localizedDescription
+                    }
+                }
+            } label: {
+                Label("Créer un code d'invitation", systemImage: "person.badge.plus")
+            }
+            if let code = inviteCode {
+                Text(code)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                ShareLink(item: "Rejoins mon projet « \(project.name) » sur Syntax avec ce code : \(code)") {
+                    Label("Partager le code", systemImage: "square.and.arrow.up")
+                }
+            }
+            if let inviteError {
+                Text(inviteError)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Inviter")
+        } footer: {
+            Text("Le code est valable 72 heures. La personne le saisit dans Chats > Rejoindre un projet.")
         }
     }
 }
