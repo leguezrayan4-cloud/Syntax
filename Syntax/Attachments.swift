@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import CoreTransferable
 import SwiftUI
@@ -249,5 +250,40 @@ struct ZoomableImage: View {
                     }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Miniature d'une vidéo (première image) avec un bouton lecture, comme pour les photos.
+struct VideoThumbnailView: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Rectangle().fill(Color.white.opacity(0.08))
+            }
+            Image(systemName: "play.circle.fill")
+                .font(.system(size: 34))
+                .foregroundStyle(.white.opacity(0.9))
+        }
+        .frame(width: 130, height: 130)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .task {
+            image = await Self.thumbnail(url)
+        }
+    }
+
+    static func thumbnail(_ url: URL) async -> UIImage? {
+        await Task.detached(priority: .utility) {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            guard let cg = try? generator.copyCGImage(at: .zero, actualTime: nil) else { return nil }
+            return UIImage(cgImage: cg)
+        }.value
     }
 }

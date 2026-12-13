@@ -47,7 +47,7 @@ enum L {
         "list.search": [.french: "Rechercher", .english: "Search"],
         "list.edit": [.french: "Modifier", .english: "Edit"],
         "list.done": [.french: "Terminé", .english: "Done"],
-        "list.new": [.french: "Nouveau", .english: "New"],
+        "list.new": [.french: "Nouveau Chat", .english: "New Chat"],
         "list.empty": [.french: "Aucune conversation. Touche « + Nouveau » pour commencer.", .english: "No conversations yet. Tap “+ New” to start."],
         "list.delete.selected": [.french: "Supprimer la sélection", .english: "Delete selection"],
         "common.cancel": [.french: "Annuler", .english: "Cancel"],

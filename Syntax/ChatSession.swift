@@ -59,10 +59,8 @@ final class ChatSession: ObservableObject {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!clean.isEmpty || !images.isEmpty || !files.isEmpty), !busy else { return }
 
-        // Sans texte, on garde une trace lisible du fichier pour l'IA.
-        let storedText = (clean.isEmpty && !files.isEmpty)
-            ? files.map { "Fichier joint : \($0.name)" }.joined(separator: "\n")
-            : clean
+        // Un message avec seulement une pièce jointe n'affiche pas de texte : la pièce est visible à part.
+        let storedText = clean
 
         store.append(
             DisplayMessage(

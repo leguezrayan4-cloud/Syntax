@@ -375,28 +375,27 @@ struct ConversationListView: View {
                     }
                 }
             } label: {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 20)
                     Image(systemName: "folder.fill")
                         .foregroundStyle(Theme.gradient)
-                    Text(project.name)
-                        .font(.headline)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(project.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text("\(count) conversation\(count > 1 ? "s" : "")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Text("\(count) conversation\(count > 1 ? "s" : "")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-
-            Spacer()
+            .buttonStyle(.plain)
 
             ProjectStatusBadge(isShared: project.isShared)
 
@@ -497,10 +496,12 @@ struct ConversationListView: View {
             } label: {
                 Label(t("common.rename"), systemImage: "pencil")
             }
+            if !conversation.locked {
             Button(role: .destructive) {
                 deleteID = conversation.id
             } label: {
                 Label(t("common.delete"), systemImage: "trash")
+            }
             }
         }
         .swipeActions(edge: .leading) {
@@ -512,6 +513,7 @@ struct ConversationListView: View {
             .tint(.orange)
         }
         .swipeActions(edge: .trailing) {
+            if !conversation.locked {
             Button(role: .destructive) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     store.delete(conversation.id)
@@ -520,6 +522,7 @@ struct ConversationListView: View {
                 Haptics.play(.warning)
             } label: {
                 Label(t("common.delete"), systemImage: "trash")
+            }
             }
         }
     }

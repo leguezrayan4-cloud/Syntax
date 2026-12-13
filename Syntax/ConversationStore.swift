@@ -242,16 +242,36 @@ final class ConversationStore: ObservableObject {
         Task { await pushProjects() }
     }
 
+    /// Supprime un projet. Selon le réglage, ses conversations sont aussi supprimées,
+    /// ou gardées dans la liste principale.
     func deleteProject(_ id: String) {
-        // On retire le projet des conversations qui y étaient (elles reviennent non assignées)
-        for index in conversations.indices where conversations[index].projectId == id {
-            conversations[index].projectId = nil
+        let deleteChats = UserDefaults.standard.bool(forKey: AppSettings.deleteChatsWithProjectKey)
+        if deleteChats {
+            let chatIds = Set(conversations.filter { $0.projectId == id }.map(\.id))
+            delete(chatIds)
+        } else {
+            for index in conversations.indices where conversations[index].projectId == id {
+                conversations[index].projectId = nil
+            }
         }
         projects.removeAll { $0.id == id }
         save()
         saveProjects()
-        Task { await push() }
-        Task { try? await client().deleteProject(id) }
+        Task {
+            // Les conversations sont envoyées avant de supprimer le projet côté serveur.
+            await push()
+            try? await client().deleteProject(id)
+            await pullProjects()
+        }
+    }
+
+    /// Vide les données locales (changement ou déconnexion de compte) : aucune donnée
+    /// d'un autre compte ne reste sur l'appareil.
+    func clearLocal() {
+        conversations = []
+        projects = []
+        save()
+        saveProjects()
     }
 
     func addConversations(_ conversationIds: [String], to projectId: String) {

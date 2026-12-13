@@ -10,6 +10,8 @@ struct SyntaxApp: App {
     @AppStorage(AppSettings.bottomBarHiddenKey) private var bottomBarHidden = false
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var lock = AppLock.shared
+    @ObservedObject private var account = AccountSession.shared
+    @StateObject private var boot = BootLoader()
     private let sync: SyncService
 
     var appearance: AppearanceMode {
@@ -60,10 +62,29 @@ struct SyntaxApp: App {
                         .transition(.opacity)
                         .zIndex(2)
                 }
+
+                if boot.isLoading {
+                    LoadingScreenView(boot: boot)
+                        .transition(.opacity)
+                        .zIndex(3)
+                }
             }
             .preferredColorScheme(appearance.colorScheme)
             .modifier(TerminalTheme())
             .scrollContentBackground(.hidden)
+            .animation(.easeOut(duration: 0.4), value: boot.isLoading)
+            .onChange(of: account.user) { user in
+                // Connexion : les données locales montent sur le compte, puis on relit le serveur.
+                // Déconnexion : on vide l'appareil et on relit les données de la clé d'origine.
+                Task {
+                    if user != nil {
+                        await store.push()
+                    } else {
+                        store.clearLocal()
+                    }
+                    await store.pull()
+                }
+            }
             .dynamicTypeSize((TextSizeOption(rawValue: textSizeOption) ?? .system).range)
             .environmentObject(store)
             .onAppear {
@@ -76,7 +97,7 @@ struct SyntaxApp: App {
                     Task { await OfflineQueue.shared.flush(store: store) }
                 }
                 Task {
-                    await store.pull()
+                    await boot.run(store: store)
                     await OfflineQueue.shared.flush(store: store)
                 }
             }

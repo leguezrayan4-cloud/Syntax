@@ -123,10 +123,11 @@ struct ChatView: View {
                 chatLockOverlay
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(chatLocked ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
+            if !chatLocked {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     showPrompts = true
@@ -189,6 +190,7 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+            }
             }
         }
         .onAppear {
@@ -932,13 +934,22 @@ struct ChatView: View {
                     }
                 }
                 ForEach(files) { file in
-                    Button {
-                        viewing = entry(for: file)
-                    } label: {
-                        Label(file.name, systemImage: file.kind == .video ? "play.rectangle.fill" : "doc.fill")
-                            .font(.caption)
+                    if file.kind == .video {
+                        Button {
+                            viewing = entry(for: file)
+                        } label: {
+                            VideoThumbnailView(url: AttachmentStore.url(for: file))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            viewing = entry(for: file)
+                        } label: {
+                            Label(file.name, systemImage: "doc.fill")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }

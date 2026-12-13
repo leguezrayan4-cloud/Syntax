@@ -272,7 +272,10 @@ enum PromptBuilder {
             let images = message.images?.compactMap { $0.isEmpty ? nil : $0.base64EncodedString() }
             result.append(APIMessage(
                 role: message.role == .user ? "user" : "assistant",
-                content: message.text,
+                // L'IA ne voit pas la vidéo, mais elle doit savoir qu'elle a été envoyée.
+                content: message.text.isEmpty && !(message.files ?? []).isEmpty
+                    ? "Fichier joint : " + (message.files ?? []).map(\.name).joined(separator: ", ")
+                    : message.text,
                 images: (images?.isEmpty == false) ? images : nil
             ))
         }
@@ -286,6 +289,7 @@ enum AppSettings {
     static let faceIDKey = "faceIDEnabled"
     static let appearanceKey = "appearanceMode"
     static let bottomBarHiddenKey = "bottomBarHidden"
+    static let deleteChatsWithProjectKey = "deleteChatsWithProject"
 }
 
 /// Une ligne d'activité de l'IA, avec ses sous-lignes pliables.

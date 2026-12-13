@@ -366,6 +366,7 @@ private struct NotificationsSettingsView: View {
 /// Conversations : paramètre de la barre du bas, effacer tout.
 private struct ConversationsSettingsView: View {
     @AppStorage(AppSettings.bottomBarHiddenKey) private var bottomBarHidden = false
+    @AppStorage(AppSettings.deleteChatsWithProjectKey) private var deleteChatsWithProject = false
 
     var body: some View {
         List {
@@ -381,6 +382,13 @@ private struct ConversationsSettingsView: View {
             }
             BackupSettingsSection()
             PromptsSettingsSection()
+            Section {
+                Toggle("Supprimer aussi les chats quand on supprime un projet", isOn: $deleteChatsWithProject)
+            } header: {
+                Text("Projets")
+            } footer: {
+                Text("Activé : supprimer un projet supprime aussi ses conversations. Désactivé : les conversations sont gardées dans la liste principale.")
+            }
         }
         .navigationTitle("Conversations")
         .navigationBarTitleDisplayMode(.inline)
