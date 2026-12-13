@@ -22,14 +22,13 @@ struct ConversationListView: View {
     @State private var showDeleteSelected = false
     @State private var showMoveToProject = false
 
-    private let suggestions = [
-        "Explique-moi les bases de l'astronomie",
-        "Aide-moi à organiser ma semaine",
-        "Écris un email professionnel",
-        "Donne-moi une idée de recette rapide",
-        "Résume un texte que je vais coller",
-        "Corrige mon orthographe"
-    ]
+    private struct Section2: Identifiable {
+        let id: String
+        let title: String
+        let items: [Conversation]
+    }
+
+    // MARK: - Données
 
     private var filtered: [Conversation] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,12 +38,6 @@ struct ConversationListView: View {
             if conversation.title.localizedCaseInsensitiveContains(query) { return true }
             return conversation.messages.contains { $0.text.localizedCaseInsensitiveContains(query) }
         }
-    }
-
-    private struct Section2: Identifiable {
-        let id: String
-        let title: String
-        let items: [Conversation]
     }
 
     private var sections: [Section2] {
@@ -66,156 +59,15 @@ struct ConversationListView: View {
         return result
     }
 
-    // Temps écoulé depuis la dernière interaction, format "il y a X minutes"
-    private func timeSince(_ conversation: Conversation) -> String {
-        let interval = Date().timeIntervalSince(conversation.lastInteractionAt)
-        let minutes = Int(interval / 60)
-        if minutes < 1 { return "Il y a moins d'une minute" }
-        if minutes == 1 { return "Il y a 1 minute" }
-        if minutes < 60 { return "Il y a \(minutes) minutes" }
-        let hours = minutes / 60
-        if hours == 1 { return "Il y a 1 heure" }
-        if hours < 24 { return "Il y a \(hours) heures" }
-        let days = hours / 24
-        return "Il y a \(days) jour\(days > 1 ? "s" : "")"
+    private var deleteSelectedTitle: String {
+        "\(t("list.delete.selected")) (\(selection.count))"
     }
+
+    // MARK: - Corps
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if store.visible.isEmpty {
-                    // État vide
-                    VStack(spacing: 18) {
-                        Spacer(minLength: 40)
-                        ZStack {
-                            Circle()
-                                .fill(Theme.accent.opacity(0.18))
-                                .frame(width: 86, height: 86)
-                            Image(systemName: "bubble.left.and.bubble.right.fill")
-                                .font(.system(size: 34))
-                                .foregroundStyle(Theme.gradient)
-                        }
-                        VStack(spacing: 6) {
-                            Text("Aucune conversation")
-                                .font(.title3.weight(.semibold))
-                            Text("Appuyez sur + pour commencer une nouvelle conversation.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        Button {
-                            guard !isEditing else { return }
-                            withAnimation { path = [ChatRoute(id: store.create())] }
-                            Haptics.play(.navigation)
-                        } label: {
-                            Label("Nouvelle conversation", systemImage: "plus")
-                                .font(.headline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 12)
-                                .background(Theme.gradient)
-                                .clipShape(Capsule())
-                        }
-                        .padding(.top, 16)
-                        Spacer(minLength: 20)
-                    }
-                    .padding(.horizontal, 20)
-                } else {
-                    // Liste des conversations
-                    List(selection: isEditing ? $selection : .constant(Set<String>())) {
-                        ForEach(sections) { section in
-                            Section {
-                                ForEach(section.items) { conversation in
-                                    NavigationLink(value: ChatRoute(id: conversation.id)) {
-                                        HStack(spacing: 10) {
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                HStack(spacing: 5) {
-                                                    if conversation.pinned {
-                                                        Image(systemName: "pin.fill")
-                                                            .font(.caption2)
-                                                            .foregroundStyle(.orange)
-                                                    }
-                                                    HighlightedText(
-                                                        text: conversation.title,
-                                                        query: searchText,
-                                                        highlightColor: Theme.accent
-                                                    )
-                                                    .font(.headline)
-                                                    .lineLimit(1)
-                                                }
-                                                if let last = conversation.messages.last {
-                                                    let text = last.text.replacingOccurrences(of: "\n", with: " ")
-                                                    if !text.isEmpty {
-                                                        Text(text)
-                                                            .font(.caption)
-                                                            .foregroundStyle(.secondary)
-                                                            .lineLimit(1)
-                                                    } else if last.images?.isEmpty == false {
-                                                        Text("[Photo]")
-                                                            .font(.caption)
-                                                            .foregroundStyle(.secondary)
-                                                            .lineLimit(1)
-                                                    }
-                                                }
-                                                Text(timeSince(conversation))
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.tertiary)
-                                            }
-                                            Spacer()
-                                        }
-                                        .padding(.vertical, 2)
-                                    }
-                                    .tag(conversation.id)
-                                    .contextMenu {
-                                        Button {
-                                            store.togglePin(conversation.id)
-                                        } label: {
-                                            Label(conversation.pinned ? "Désépingler" : "Épingler", systemImage: conversation.pinned ? "pin.slash" : "pin")
-                                        }
-                                        Button {
-                                            newTitle = conversation.title
-                                            renameID = conversation.id
-                                        } label: {
-                                            Label(t("common.rename"), systemImage: "pencil")
-                                        }
-                                        Button(role: .destructive) {
-                                            deleteID = conversation.id
-                                        } label: {
-                                            Label(t("common.delete"), systemImage: "trash")
-                                        }
-                                    }
-                                    .swipeActions(edge: .leading) {
-                                        Button {
-                                            store.togglePin(conversation.id)
-                                        } label: {
-                                            Label(conversation.pinned ? "Désépingler" : "Épingler", systemImage: conversation.pinned ? "pin.slash.fill" : "pin.fill")
-                                        }
-                                        .tint(.orange)
-                                    }
-                                    .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) {
-                                            withAnimation(.easeInOut(duration: 0.25)) {
-                                                store.delete(conversation.id)
-                                            }
-                                            ToastCenter.shared.show(.info, t("toast.deleted"))
-                                            Haptics.play(.warning)
-                                        } label: {
-                                            Label(t("common.delete"), systemImage: "trash")
-                                        }
-                                    }
-                                }
-                            } header: {
-                                Text(section.title)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .textCase(nil)
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
-                    .environment(\.editMode, .constant(isEditing ? .active : .inactive))
-                }
-            }
+            content
         }
         .searchable(text: $searchText, prompt: t("list.search"))
         .navigationTitle(t("list.title"))
@@ -231,61 +83,13 @@ struct ConversationListView: View {
             openNewConversation()
         }
         .onAppear {
-            if UserDefaults.standard.bool(forKey: "pendingNewConversation") {
-                UserDefaults.standard.set(false, forKey: "pendingNewConversation")
-                openNewConversation()
-            }
+            consumePendingNewConversation()
         }
-        // Barre du bas
         .safeAreaInset(edge: .bottom) {
-            Group {
-                if !isEditing {
-                    Button {
-                        guard !isEditing else { return }
-                        withAnimation { path = [ChatRoute(id: store.create())] }
-                        Haptics.play(.navigation)
-                    } label: {
-                        Label(t("list.new"), systemImage: "plus")
-                    }
-                    .buttonStyle(GradientCapsuleButtonStyle())
-                    .padding(.horizontal)
-                    .padding(.bottom, 6)
-                } else if !selection.isEmpty {
-                    HStack(spacing: 12) {
-                        if !store.projects.isEmpty {
-                            Button {
-                                showMoveToProject = true
-                            } label: {
-                                Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
-                            }
-                            .buttonStyle(GradientCapsuleButtonStyle())
-                        }
-                        Button(role: .destructive) {
-                            showDeleteSelected = true
-                        } label: {
-                            Label("\(t("list.delete.selected")) (\(selection.count))", systemImage: "trash")
-                        }
-                        .buttonStyle(GradientCapsuleButtonStyle())
-                        .tint(.red)
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-                    .background(.ultraThinMaterial)
-                } else {
-                    EmptyView()
-                }
-            }
+            bottomBar
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(isEditing ? t("list.done") : t("list.edit")) {
-                    withAnimation {
-                        isEditing.toggle()
-                        if !isEditing { selection.removeAll() }
-                    }
-                    Haptics.play(.navigation)
-                }
-            }
+            editToolbarItem
         }
         .alert(t("common.rename"), isPresented: Binding(
             get: { renameID != nil },
@@ -339,9 +143,236 @@ struct ConversationListView: View {
         }
     }
 
-    private func start(_ suggestion: String) {
-        let id = store.create(title: String(suggestion.prefix(40)))
-        path.append(ChatRoute(id: id, prompt: suggestion))
+    /// Contenu principal : état vide ou liste selon la présence de conversations.
+    @ViewBuilder
+    private var content: some View {
+        if store.visible.isEmpty {
+            emptyState
+        } else {
+            conversationList
+        }
+    }
+
+    // MARK: - État vide
+
+    private var emptyState: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 40)
+            ZStack {
+                Circle()
+                    .fill(Theme.accent.opacity(0.18))
+                    .frame(width: 86, height: 86)
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(Theme.gradient)
+            }
+            VStack(spacing: 6) {
+                Text("Aucune conversation")
+                    .font(.title3.weight(.semibold))
+                Text("Appuyez sur + pour commencer une nouvelle conversation.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button(action: openNewConversation) {
+                Label("Nouvelle conversation", systemImage: "plus")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .background(Theme.gradient)
+                    .clipShape(Capsule())
+            }
+            .padding(.top, 16)
+            Spacer(minLength: 20)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Liste
+
+    private var conversationList: some View {
+        List(selection: isEditing ? $selection : .constant(Set<String>())) {
+            ForEach(sections) { section in
+                Section {
+                    ForEach(section.items) { conversation in
+                        row(for: conversation)
+                    }
+                } header: {
+                    Text(section.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(nil)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+    }
+
+    private func row(for conversation: Conversation) -> some View {
+        NavigationLink(value: ChatRoute(id: conversation.id)) {
+            conversationLabel(conversation)
+        }
+        .tag(conversation.id)
+        .contextMenu {
+            Button {
+                store.togglePin(conversation.id)
+            } label: {
+                Label(conversation.pinned ? "Désépingler" : "Épingler",
+                      systemImage: conversation.pinned ? "pin.slash" : "pin")
+            }
+            Button {
+                newTitle = conversation.title
+                renameID = conversation.id
+            } label: {
+                Label(t("common.rename"), systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                deleteID = conversation.id
+            } label: {
+                Label(t("common.delete"), systemImage: "trash")
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button {
+                store.togglePin(conversation.id)
+            } label: {
+                Label(conversation.pinned ? "Désépingler" : "Épingler",
+                      systemImage: conversation.pinned ? "pin.slash.fill" : "pin.fill")
+            }
+            .tint(.orange)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    store.delete(conversation.id)
+                }
+                ToastCenter.shared.show(.info, t("toast.deleted"))
+                Haptics.play(.warning)
+            } label: {
+                Label(t("common.delete"), systemImage: "trash")
+            }
+        }
+    }
+
+    private func conversationLabel(_ conversation: Conversation) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    if conversation.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                    HighlightedText(
+                        text: conversation.title,
+                        query: searchText,
+                        highlightColor: Theme.accent
+                    )
+                    .font(.headline)
+                    .lineLimit(1)
+                }
+                if let preview = previewText(for: conversation) {
+                    Text(preview)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Text(timeSince(conversation))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// Aperçu du dernier message : son texte, ou « [Photo] » si seulement des images.
+    private func previewText(for conversation: Conversation) -> String? {
+        guard let last = conversation.messages.last else { return nil }
+        let text = last.text.replacingOccurrences(of: "\n", with: " ")
+        if !text.isEmpty { return text }
+        if last.images?.isEmpty == false { return "[Photo]" }
+        return nil
+    }
+
+    // Temps écoulé depuis la dernière interaction, format « il y a X minutes ».
+    private func timeSince(_ conversation: Conversation) -> String {
+        let interval = Date().timeIntervalSince(conversation.lastInteractionAt)
+        let minutes = Int(interval / 60)
+        if minutes < 1 { return "Il y a moins d'une minute" }
+        if minutes == 1 { return "Il y a 1 minute" }
+        if minutes < 60 { return "Il y a \(minutes) minutes" }
+        let hours = minutes / 60
+        if hours == 1 { return "Il y a 1 heure" }
+        if hours < 24 { return "Il y a \(hours) heures" }
+        let days = hours / 24
+        return "Il y a \(days) jour\(days > 1 ? "s" : "")"
+    }
+
+    // MARK: - Barre du bas
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        if !isEditing {
+            newConversationButton
+        } else if !selection.isEmpty {
+            selectionActions
+        } else {
+            EmptyView()
+        }
+    }
+
+    private var newConversationButton: some View {
+        Button(action: openNewConversation) {
+            Label(t("list.new"), systemImage: "plus")
+        }
+        .buttonStyle(GradientCapsuleButtonStyle())
+        .padding(.horizontal)
+        .padding(.bottom, 6)
+    }
+
+    private var selectionActions: some View {
+        HStack(spacing: 12) {
+            if !store.projects.isEmpty {
+                Button {
+                    showMoveToProject = true
+                } label: {
+                    Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+                }
+                .buttonStyle(GradientCapsuleButtonStyle())
+            }
+            Button(role: .destructive) {
+                showDeleteSelected = true
+            } label: {
+                Label(deleteSelectedTitle, systemImage: "trash")
+            }
+            .buttonStyle(GradientCapsuleButtonStyle())
+            .tint(.red)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .background(.ultraThinMaterial)
+    }
+
+    // MARK: - Barre de navigation
+
+    private var editToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: toggleEditing) {
+                Text(isEditing ? t("list.done") : t("list.edit"))
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func toggleEditing() {
+        withAnimation {
+            isEditing.toggle()
+            if !isEditing { selection.removeAll() }
+        }
         Haptics.play(.navigation)
     }
 
@@ -349,6 +380,12 @@ struct ConversationListView: View {
         guard !isEditing else { return }
         withAnimation { path = [ChatRoute(id: store.create())] }
         Haptics.play(.navigation)
+    }
+
+    private func consumePendingNewConversation() {
+        guard UserDefaults.standard.bool(forKey: "pendingNewConversation") else { return }
+        UserDefaults.standard.set(false, forKey: "pendingNewConversation")
+        openNewConversation()
     }
 
     private static func groupTitle(for date: Date) -> String {
@@ -371,27 +408,29 @@ struct HighlightedText: View {
     let highlightColor: Color
 
     var body: some View {
-        let queryClean = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !queryClean.isEmpty else {
-            Text(text)
-            return
-        }
+        Text(highlightedString)
+    }
+
+    /// Chaîne construite hors du `body` : pas de `return` ni de logique
+    /// dans le constructeur de vues.
+    private var highlightedString: AttributedString {
         var attributed = AttributedString(text)
-        let rangeStart = text.startIndex
-        var searchRange: Range<String.Index> = rangeStart..<text.endIndex
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return attributed }
+
+        var searchRange: Range<String.Index> = text.startIndex..<text.endIndex
         while let found = text.range(
-            of: queryClean,
+            of: clean,
             options: .caseInsensitive,
             range: searchRange,
             locale: nil
         ) {
-            let nsRange = NSRange(found, in: text)
-            if let attrRange = Range(nsRange, in: attributed) {
+            if let attrRange = Range(NSRange(found, in: text), in: attributed) {
                 attributed[attrRange].foregroundColor = highlightColor
                 attributed[attrRange].font = .headline.weight(.semibold)
             }
             searchRange = found.upperBound..<text.endIndex
         }
-        Text(attributed)
+        return attributed
     }
 }
