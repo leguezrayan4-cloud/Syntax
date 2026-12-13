@@ -130,7 +130,8 @@ final class ChatSession: ObservableObject {
                     requestId: requestId,
                     messages: messages
                 )
-                errorText = "Hors ligne : le message partira tout seul dès que le réseau reviendra."
+                // Pas de message d'erreur figé : la barre affiche « Hors ligne » et le nombre de
+                // messages en attente, qui disparaissent dès que le message est parti.
                 ToastCenter.shared.show(.info, "Message mis en attente")
                 Haptics.play(.warning)
             } else {
