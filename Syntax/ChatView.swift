@@ -1080,12 +1080,12 @@ extension UIImage {
 /// Animation de réflexion, style terminal : « $ Syntax » s'écrit lettre par lettre,
 /// puis le curseur clignote pendant que l'IA travaille.
 struct SyntaxTypingAnimation: View {
-    private let word = Array("Syntax…")
+    private let word = Array("Syntax...")
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.05)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
-            let cycle = 3.4
+            let cycle = 4.2
             let phase = time.truncatingRemainder(dividingBy: cycle)
             let typed = min(word.count, Int(phase / 0.3))
             let cursorVisible = Int(time * 2.5) % 2 == 0

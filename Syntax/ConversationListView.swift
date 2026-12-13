@@ -28,6 +28,7 @@ struct ConversationListView: View {
     @State private var showNewProject = false
     @State private var newProjectName = ""
     @State private var showJoin = false
+    @State private var expandedProjects: Set<String> = []
     @State private var joinCode = ""
     @State private var projectRenameID: String?
     @State private var projectRenameName = ""
@@ -257,25 +258,7 @@ struct ConversationListView: View {
     private var conversationList: some View {
         List(selection: isEditing ? $selection : .constant(Set<String>())) {
             if !isEditing {
-                Section {
-                    ForEach(filteredProjects) { project in
-                        projectRow(project)
-                    }
-                    Button {
-                        showNewProject = true
-                    } label: {
-                        Label("Nouveau projet", systemImage: "folder.badge.plus")
-                    }
-                    Button {
-                        showJoin = true
-                    } label: {
-                        Label("Rejoindre un projet", systemImage: "person.badge.key")
-                    }
-                } header: {
-                    Text("Projets")
-                        .font(.footnote.weight(.semibold))
-                        .textCase(nil)
-                }
+                projectsSection
             }
 
             ForEach(sections) { section in
@@ -334,24 +317,102 @@ struct ConversationListView: View {
         }
     }
 
+    private var projectsSection: some View {
+        Section {
+            ForEach(filteredProjects) { project in
+                projectRow(project)
+                if expandedProjects.contains(project.id) {
+                    let chats = store.conversations(in: project)
+                    if chats.isEmpty {
+                        Text("Aucune conversation dans ce projet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 30)
+                    }
+                    ForEach(chats) { conversation in
+                        row(conversation)
+                            .padding(.leading, 30)
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text("Projets")
+                    .font(.footnote.weight(.semibold))
+                    .textCase(nil)
+                Spacer()
+                Menu {
+                    Button {
+                        showNewProject = true
+                    } label: {
+                        Label("Créer un projet", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        showJoin = true
+                    } label: {
+                        Label("Rejoindre un projet", systemImage: "person.badge.key")
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
+
+    /// Cadre d'un projet : flèche pour le dérouler, nom et nombre de conversations,
+    /// bouton « Gérer » à droite pour ouvrir la gestion du projet.
     private func projectRow(_ project: Project) -> some View {
-        NavigationLink(value: AppRoute.project(project.id)) {
-            HStack(spacing: 10) {
-                Image(systemName: "folder.fill")
-                    .foregroundStyle(Theme.gradient)
-                VStack(alignment: .leading, spacing: 3) {
+        let expanded = expandedProjects.contains(project.id)
+        let count = store.conversations(in: project).count
+        return HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if expanded {
+                        expandedProjects.remove(project.id)
+                    } else {
+                        expandedProjects.insert(project.id)
+                    }
+                }
+            } label: {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(Theme.gradient)
                     Text(project.name)
                         .font(.headline)
                         .lineLimit(1)
-                    Text("\(store.conversations(in: project).count) conversation(s)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
-                Spacer()
-                ProjectStatusBadge(isShared: project.isShared)
+                Text("\(count) conversation\(count > 1 ? "s" : "")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 2)
+
+            Spacer()
+
+            ProjectStatusBadge(isShared: project.isShared)
+
+            Button {
+                path.append(.project(project.id))
+            } label: {
+                Text("Gérer")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Theme.gradient))
+            }
+            .buttonStyle(.plain)
         }
+        .padding(.vertical, 4)
         .contextMenu {
             Button {
                 projectRenameName = project.name
@@ -364,17 +425,21 @@ struct ConversationListView: View {
             } label: {
                 Label(project.isShared ? "Ne plus partager" : "Partager", systemImage: "person.2")
             }
-            Button(role: .destructive) {
-                projectDeleteID = project.id
-            } label: {
-                Label(t("common.delete"), systemImage: "trash")
+            if project.role == "owner" {
+                Button(role: .destructive) {
+                    projectDeleteID = project.id
+                } label: {
+                    Label(t("common.delete"), systemImage: "trash")
+                }
             }
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                projectDeleteID = project.id
-            } label: {
-                Label(t("common.delete"), systemImage: "trash")
+            if project.role == "owner" {
+                Button(role: .destructive) {
+                    projectDeleteID = project.id
+                } label: {
+                    Label(t("common.delete"), systemImage: "trash")
+                }
             }
         }
     }
