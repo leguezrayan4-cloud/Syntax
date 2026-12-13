@@ -62,15 +62,99 @@ struct ChatView: View {
         (!input.trimmingCharacters(in: .whitespaces).isEmpty || !pendingImages.isEmpty) && !session.busy
     }
 
-    // Quand on édite un message, on montre le champ d'édition à la place de la saisie normale
     private var isEditingMessage: Bool {
         editingMessageId != nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            transcript
-
+            Group {
+                if messages.isEmpty && !session.busy {
+                    emptyChatState
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 14) {
+                                ForEach(messages) { message in
+                                    bubble(message)
+                                        .id(message.id)
+                                }
+                                if session.busy {
+                                    liveBubble
+                                }
+                                if let error = session.errorText {
+                                    Text(error)
+                                        .font(.footnote)
+                                        .foregroundStyle(.orange)
+                                }
+                                Color.clear.frame(height: 1)
+                                    .id("bottom")
+                                    .background(GeometryReader { proxy in
+                                        Color.clear.preference(key: BottomOffsetKey.self, value: proxy.frame(in: .named("scroll")).minY)
+                                    })
+                            }
+                            .padding()
+                            .animation(.easeOut(duration: 0.2), value: messages.count)
+                        }
+                        .coordinateSpace(name: "scroll")
+                        .background(GeometryReader { geo in
+                            Color.clear
+                                .onAppear { viewportHeight = geo.size.height }
+                                .onChange(of: geo.size.height) { height in viewportHeight = height }
+                        })
+                        .onPreferenceChange(BottomOffsetKey.self) { minY in
+                            isNearBottom = minY < viewportHeight + 80
+                        }
+                        .overlay(alignment: .bottom) {
+                            if !isNearBottom {
+                                Button {
+                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                        proxy.scrollTo("bottom", anchor: .bottom)
+                                    }
+                                    Haptics.play(.navigation)
+                                } label: {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 36, height: 36)
+                                        .background(Circle().fill(Theme.accent))
+                                        .shadow(radius: 4)
+                                }
+                                .padding(.bottom, 14)
+                                .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .onChange(of: messages.count) { _ in
+                            if isNearBottom {
+                                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                            }
+                        }
+                        .onChange(of: session.draft) { _ in
+                            if isNearBottom {
+                                withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            }
+                        }
+                        .onChange(of: session.activity) { _ in
+                            if isNearBottom {
+                                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                            }
+                        }
+                        .onAppear {
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 30)
+                            .onEnded { value in
+                                if value.translation.height > 60 {
+                                    inputFocused = false
+                                }
+                            }
+                    )
+                    .onTapGesture { inputFocused = false }
+                }
+            }
             quotaBar
             inputBar
         }
@@ -98,7 +182,6 @@ struct ChatView: View {
                 Task { await session.resumeIfNeeded() }
             }
         }
-        // Menu "..." : retiré "Régénérer" et "Réglages", export regroupé en "Exporter"
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -143,7 +226,6 @@ struct ChatView: View {
         ) { result in
             handleFileResult(result)
         }
-        // Dictée : le texte dicté s'ajoute au texte existant, ne remplace pas
         .onChange(of: speech.transcript) { value in
             if speech.isRecording, !value.isEmpty {
                 input = input + value
@@ -161,7 +243,6 @@ struct ChatView: View {
         }
         .confirmationDialog(t("common.delete"), isPresented: $showDelete, titleVisibility: .visible) {
             Button(t("common.delete"), role: .destructive) {
-                // Annuler la génération en cours avant de supprimer
                 if session.busy {
                     session.stop()
                 }
@@ -172,7 +253,6 @@ struct ChatView: View {
             }
             Button(t("common.cancel"), role: .cancel) {}
         }
-        // Boîte de dialogue pour choisir le format d'export
         .confirmationDialog(t("chat.export.format"), isPresented: $showExportFormat, titleVisibility: .visible) {
             Button(t("chat.export.text")) {
                 exportAsText()
@@ -184,9 +264,33 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - Export
-
     @State private var showExportFormat = false
+
+    private var emptyChatState: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 60)
+            ZStack {
+                Circle()
+                    .fill(Theme.accent.opacity(0.18))
+                    .frame(width: 86, height: 86)
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(Theme.gradient)
+            }
+            VStack(spacing: 6) {
+                Text("Aucun message encore")
+                    .font(.title3.weight(.semibold))
+                Text("Écris ton premier message ci-dessous.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Spacer(minLength: 20)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Export
 
     private func exportAsText() {
         guard let conversation = conversation else { return }
@@ -200,96 +304,6 @@ struct ChatView: View {
             return
         }
         sharePayload = SharePayload(items: [url])
-    }
-
-    // MARK: - Transcription (extraite de body pour alléger le type-checker)
-
-    private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(messages) { message in
-                        bubble(message)
-                            .id(message.id)
-                    }
-                    if session.busy {
-                        liveBubble
-                    }
-                    if let error = session.errorText {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
-                    Color.clear.frame(height: 1)
-                        .id("bottom")
-                        .background(GeometryReader { proxy in
-                            Color.clear.preference(key: BottomOffsetKey.self, value: proxy.frame(in: .named("scroll")).minY)
-                        })
-                }
-                .padding()
-                .animation(.easeOut(duration: 0.2), value: messages.count)
-            }
-            .coordinateSpace(name: "scroll")
-            .background(GeometryReader { geo in
-                Color.clear
-                    .onAppear { viewportHeight = geo.size.height }
-                    .onChange(of: geo.size.height) { height in viewportHeight = height }
-            })
-            .onPreferenceChange(BottomOffsetKey.self) { minY in
-                // Le bouton flèche ne s'affiche que si on est vraiment loin du bas
-                isNearBottom = minY < viewportHeight + 80
-            }
-            .overlay(alignment: .bottom) {
-                // Flèche "aller en bas" centrée, pas en bas à droite
-                if !isNearBottom {
-                    Button {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                            proxy.scrollTo("bottom", anchor: .bottom)
-                        }
-                        Haptics.play(.navigation)
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(Theme.accent))
-                            .shadow(radius: 4)
-                    }
-                    .padding(.bottom, 14)
-                    .transition(.scale.combined(with: .opacity))
-                }
-            }
-            // Quand un nouveau message arrive, on scroll seulement si on est déjà en bas
-            .onChange(of: messages.count) { _ in
-                if isNearBottom {
-                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                }
-            }
-            .onChange(of: session.draft) { _ in
-                if isNearBottom {
-                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                }
-            }
-            .onChange(of: session.activity) { _ in
-                if isNearBottom {
-                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                }
-            }
-            .onAppear {
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-        }
-        .contentShape(Rectangle())
-        // Fermer le clavier en glissant vers le bas sur la conversation
-        .gesture(
-            DragGesture(minimumDistance: 30)
-                .onEnded { value in
-                    if value.translation.height > 60 {
-                        inputFocused = false
-                    }
-                }
-        )
-        .onTapGesture { inputFocused = false }
     }
 
     // MARK: - Barre de quota / file d'attente
@@ -370,7 +384,6 @@ struct ChatView: View {
             }
 
             HStack(alignment: .bottom, spacing: 6) {
-                // Bouton + : Fichier ou photo (plus "fichier texte ou photo")
                 Menu {
                     Button {
                         showPhotos = true
@@ -390,9 +403,8 @@ struct ChatView: View {
                         .background(Circle().fill(Color.white.opacity(0.1)))
                 }
 
-                // Quand on édite un message, on montre le champ d'édition et un bouton valider/annuler
                 if isEditingMessage, let editingId = editingMessageId,
-                   messages.contains(where: { $0.id == editingId }) {
+                   let msg = messages.first(where: { $0.id == editingId }) {
                     TextField("Modifier le message", text: $editText, axis: .vertical)
                         .focused($inputFocused)
                         .lineLimit(1...3)
@@ -432,14 +444,13 @@ struct ChatView: View {
                         .background(Capsule().fill(Color.white.opacity(0.08)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
 
-                    // Bouton dictée : affiche un carré quand on enregistre, cliquer pour arrêter
                     Button {
                         speech.toggle()
                         Haptics.play(.navigation)
                     } label: {
                         Image(systemName: speech.isRecording ? "stop.fill" : "mic.fill")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
                             .background(Circle().fill(speech.isRecording ? Color.red : Color.white.opacity(0.1)))
                     }
@@ -458,7 +469,6 @@ struct ChatView: View {
                             .frame(width: 36, height: 36)
                         }
                     } else {
-                        // Flèche "valider et envoyer" (une seule flèche)
                         Button(action: sendCurrent) {
                             ZStack {
                                 Circle().fill(Color.white.opacity(0.1))
@@ -516,8 +526,7 @@ struct ChatView: View {
                 ToastCenter.shared.show(.error, "Fichier illisible.")
                 return
             }
-            let isVideo = ["public.movie", "public.avi", "public.mpeg-4"].contains(url.pathExtension.lowercased())
-                      || ["mp4", "mov", "avi", "mkv"].contains(url.pathExtension.lowercased())
+            let isVideo = ["mp4", "mov", "avi", "mkv"].contains(url.pathExtension.lowercased())
             if isVideo {
                 pendingFileName = url.lastPathComponent
                 input = "Vidéo jointe : \(url.lastPathComponent)"
@@ -541,7 +550,6 @@ struct ChatView: View {
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                // Animation "Syntax" style syntaxe (pas les points classiques)
                 SyntaxAnimation()
                 Text(session.activity ?? "L'IA écrit…")
                     .font(.caption)
@@ -576,7 +584,6 @@ struct ChatView: View {
                         HStack(spacing: 6) {
                             ForEach(Array(images.enumerated()), id: \.offset) { _, data in
                                 if let image = UIImage(data: data) {
-                                    // Cliquer sur l'image pour la visualiser
                                     Button {
                                         sharePayload = SharePayload(items: [image])
                                     } label: {
@@ -595,7 +602,6 @@ struct ChatView: View {
                             MarkdownView(text: message.text)
                                 .textSelection(.enabled)
                         } else {
-                            // Message utilisateur : afficher le texte édité si applicable
                             Text(message.text)
                                 .contextMenu {
                                     Button {
@@ -629,12 +635,10 @@ struct ChatView: View {
                 if message.role == .assistant { Spacer(minLength: 40) }
             }
 
-            // Barre d'action sous chaque message (boutons réduits)
             if !isEditingMessage {
                 actionBar(message)
             }
         }
-        // Context menu du message : pas de partager, pas de régénérer pour l'utilisateur
         .contextMenu {
             if message.role == .user {
                 Button {
@@ -716,8 +720,6 @@ private struct BottomOffsetKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// Animation "Syntax" style : une barre qui se remplit et se vide, rappelant
-/// une syntaxe de code qui s'anime.
 struct SyntaxAnimation: View {
     @State private var phase = 0
 
@@ -738,7 +740,6 @@ struct SyntaxAnimation: View {
     }
 }
 
-/// Ligne d'activité pliable avec flèche > ou v.
 struct ActivityLineView: View {
     let label: String
     @State private var expanded = false
@@ -761,7 +762,6 @@ struct ActivityLineView: View {
         .buttonStyle(.plain)
         if expanded {
             VStack(alignment: .leading, spacing: 2) {
-                // Sous-lignes (ex: site consulté avec logo)
                 ForEach(0..<2) { i in
                     HStack(spacing: 6) {
                         Image(systemName: "doc.fill")
@@ -779,29 +779,7 @@ struct ActivityLineView: View {
     }
 }
 
-/// Affiche un bouton "Afficher les fichiers joints" dans la conversation.
-struct AttachmentsButton: View {
-    let conversationID: String
-    @ObservedObject private var store: ConversationStore
-
-    init(conversationID: String, store: ConversationStore) {
-        self.conversationID = conversationID
-        self.store = store
-    }
-
-    var body: some View {
-        Button {
-            // Afficher la liste des fichiers joints
-        } label: {
-            Label("Fichiers joints", systemImage: "paperclip")
-                .font(.caption)
-        }
-    }
-}
-
 extension UIImage {
-    /// Redimensionne et compresse en JPEG pour rester sous la limite du
-    /// serveur (25 Mo) tout en gardant une qualité lisible par le modèle.
     func syntaxJPEG(maxDimension: CGFloat) -> Data? {
         let longest = max(size.width, size.height)
         let ratio = longest > maxDimension ? maxDimension / longest : 1

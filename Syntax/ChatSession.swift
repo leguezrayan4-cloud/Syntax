@@ -171,7 +171,6 @@ final class ChatSession: ObservableObject {
                 store.append(DisplayMessage(role: .assistant, text: latest.text, at: Date()), to: conversationID)
                 ToastCenter.shared.show(.info, "Réponse partielle récupérée")
             } else {
-                // Ligne d'activité persistante pour l'annulation
                 recordActivity("Génération annulée")
             }
         case "interrupted":
@@ -253,10 +252,8 @@ final class ChatSession: ObservableObject {
             Haptics.play(.success)
             NotificationPrefs.notifyIfEnabled(kind: .reply, title: "Syntax a répondu", body: text)
             ToastCenter.shared.show(.success, "Réponse reçue")
-            // Le titre ne doit pas bloquer la saisie : il arrive après coup.
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
         case "cancelled":
-            // Ligne d'activité persistante pour l'annulation
             recordActivity("Génération annulée")
             ToastCenter.shared.show(.info, "Génération arrêtée")
         case "interrupted":
