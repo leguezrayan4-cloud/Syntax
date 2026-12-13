@@ -84,9 +84,136 @@ struct ConversationListView: View {
         NavigationStack(path: $path) {
             Group {
                 if store.visible.isEmpty {
-                    emptyState
+                    // État vide
+                    VStack(spacing: 18) {
+                        Spacer(minLength: 40)
+                        ZStack {
+                            Circle()
+                                .fill(Theme.accent.opacity(0.18))
+                                .frame(width: 86, height: 86)
+                            Image(systemName: "bubble.left.and.bubble.right.fill")
+                                .font(.system(size: 34))
+                                .foregroundStyle(Theme.gradient)
+                        }
+                        VStack(spacing: 6) {
+                            Text("Aucune conversation")
+                                .font(.title3.weight(.semibold))
+                            Text("Appuyez sur + pour commencer une nouvelle conversation.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        Button {
+                            guard !isEditing else { return }
+                            withAnimation { path = [ChatRoute(id: store.create())] }
+                            Haptics.play(.navigation)
+                        } label: {
+                            Label("Nouvelle conversation", systemImage: "plus")
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 12)
+                                .background(Theme.gradient)
+                                .clipShape(Capsule())
+                        }
+                        .padding(.top, 16)
+                        Spacer(minLength: 20)
+                    }
+                    .padding(.horizontal, 20)
                 } else {
-                    conversationList
+                    // Liste des conversations
+                    List(selection: isEditing ? $selection : .constant(Set<String>())) {
+                        ForEach(sections) { section in
+                            Section {
+                                ForEach(section.items) { conversation in
+                                    NavigationLink(value: ChatRoute(id: conversation.id)) {
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                HStack(spacing: 5) {
+                                                    if conversation.pinned {
+                                                        Image(systemName: "pin.fill")
+                                                            .font(.caption2)
+                                                            .foregroundStyle(.orange)
+                                                    }
+                                                    HighlightedText(
+                                                        text: conversation.title,
+                                                        query: searchText,
+                                                        highlightColor: Theme.accent
+                                                    )
+                                                    .font(.headline)
+                                                    .lineLimit(1)
+                                                }
+                                                if let last = conversation.messages.last {
+                                                    let text = last.text.replacingOccurrences(of: "\n", with: " ")
+                                                    if !text.isEmpty {
+                                                        Text(text)
+                                                            .font(.caption)
+                                                            .foregroundStyle(.secondary)
+                                                            .lineLimit(1)
+                                                    } else if last.images?.isEmpty == false {
+                                                        Text("[Photo]")
+                                                            .font(.caption)
+                                                            .foregroundStyle(.secondary)
+                                                            .lineLimit(1)
+                                                    }
+                                                }
+                                                Text(timeSince(conversation))
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(.vertical, 2)
+                                    }
+                                    .tag(conversation.id)
+                                    .contextMenu {
+                                        Button {
+                                            store.togglePin(conversation.id)
+                                        } label: {
+                                            Label(conversation.pinned ? "Désépingler" : "Épingler", systemImage: conversation.pinned ? "pin.slash" : "pin")
+                                        }
+                                        Button {
+                                            newTitle = conversation.title
+                                            renameID = conversation.id
+                                        } label: {
+                                            Label(t("common.rename"), systemImage: "pencil")
+                                        }
+                                        Button(role: .destructive) {
+                                            deleteID = conversation.id
+                                        } label: {
+                                            Label(t("common.delete"), systemImage: "trash")
+                                        }
+                                    }
+                                    .swipeActions(edge: .leading) {
+                                        Button {
+                                            store.togglePin(conversation.id)
+                                        } label: {
+                                            Label(conversation.pinned ? "Désépingler" : "Épingler", systemImage: conversation.pinned ? "pin.slash.fill" : "pin.fill")
+                                        }
+                                        .tint(.orange)
+                                    }
+                                    .swipeActions(edge: .trailing) {
+                                        Button(role: .destructive) {
+                                            withAnimation(.easeInOut(duration: 0.25)) {
+                                                store.delete(conversation.id)
+                                            }
+                                            ToastCenter.shared.show(.info, t("toast.deleted"))
+                                            Haptics.play(.warning)
+                                        } label: {
+                                            Label(t("common.delete"), systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text(section.title)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .textCase(nil)
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .environment(\.editMode, .constant(isEditing ? .active : .inactive))
                 }
             }
         }
@@ -109,11 +236,20 @@ struct ConversationListView: View {
                 openNewConversation()
             }
         }
-        // Barre du bas : bouton + Nouveau ou actions de sélection
+        // Barre du bas
         .safeAreaInset(edge: .bottom) {
             Group {
                 if !isEditing {
-                    newConversationButton
+                    Button {
+                        guard !isEditing else { return }
+                        withAnimation { path = [ChatRoute(id: store.create())] }
+                        Haptics.play(.navigation)
+                    } label: {
+                        Label(t("list.new"), systemImage: "plus")
+                    }
+                    .buttonStyle(GradientCapsuleButtonStyle())
+                    .padding(.horizontal)
+                    .padding(.bottom, 6)
                 } else if !selection.isEmpty {
                     HStack(spacing: 12) {
                         if !store.projects.isEmpty {
@@ -124,7 +260,13 @@ struct ConversationListView: View {
                             }
                             .buttonStyle(GradientCapsuleButtonStyle())
                         }
-                        deleteSelectedButton
+                        Button(role: .destructive) {
+                            showDeleteSelected = true
+                        } label: {
+                            Label("\(t("list.delete.selected")) (\(selection.count))", systemImage: "trash")
+                        }
+                        .buttonStyle(GradientCapsuleButtonStyle())
+                        .tint(.red)
                     }
                     .padding(.horizontal)
                     .padding(.bottom, 8)
@@ -195,171 +337,6 @@ struct ConversationListView: View {
             }
             Button(t("common.cancel"), role: .cancel) {}
         }
-    }
-
-    // MARK: - Sous-vues
-
-    private var conversationList: some View {
-        List(selection: isEditing ? $selection : .constant(Set<String>())) {
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.items) { conversation in
-                        row(conversation)
-                    }
-                } header: {
-                    Text(section.title)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(nil)
-                }
-            }
-        }
-        .listStyle(.plain)
-        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
-    }
-
-    /// État vide : affiché quand il n'y a aucune conversation.
-    private var emptyState: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 40)
-            ZStack {
-                Circle()
-                    .fill(Theme.accent.opacity(0.18))
-                    .frame(width: 86, height: 86)
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(Theme.gradient)
-            }
-            VStack(spacing: 6) {
-                Text("Aucune conversation")
-                    .font(.title3.weight(.semibold))
-                Text("Appuyez sur + pour commencer une nouvelle conversation.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            Button {
-                openNewConversation()
-            } label: {
-                Label("Nouvelle conversation", systemImage: "plus")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(Theme.gradient)
-                    .clipShape(Capsule())
-            }
-            .padding(.top, 16)
-            Spacer(minLength: 20)
-        }
-        .padding(.horizontal, 20)
-    }
-
-    // MARK: - Ligne de conversation
-
-    private func row(_ conversation: Conversation) -> some View {
-        NavigationLink(value: ChatRoute(id: conversation.id)) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        if conversation.pinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
-                        }
-                        HighlightedText(
-                            text: conversation.title,
-                            query: searchText,
-                            highlightColor: Theme.accent
-                        )
-                        .font(.headline)
-                        .lineLimit(1)
-                    }
-                    if let preview = previewText(conversation) {
-                        Text(preview)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Text(timeSince(conversation))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-            }
-            .padding(.vertical, 2)
-        }
-        .tag(conversation.id)
-        .contextMenu {
-            Button {
-                store.togglePin(conversation.id)
-            } label: {
-                Label(conversation.pinned ? "Désépingler" : "Épingler", systemImage: conversation.pinned ? "pin.slash" : "pin")
-            }
-            Button {
-                newTitle = conversation.title
-                renameID = conversation.id
-            } label: {
-                Label(t("common.rename"), systemImage: "pencil")
-            }
-            Button(role: .destructive) {
-                deleteID = conversation.id
-            } label: {
-                Label(t("common.delete"), systemImage: "trash")
-            }
-        }
-        .swipeActions(edge: .leading) {
-            Button {
-                store.togglePin(conversation.id)
-            } label: {
-                Label(conversation.pinned ? "Désépingler" : "Épingler", systemImage: conversation.pinned ? "pin.slash.fill" : "pin.fill")
-            }
-            .tint(.orange)
-        }
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    store.delete(conversation.id)
-                }
-                ToastCenter.shared.show(.info, t("toast.deleted"))
-                Haptics.play(.warning)
-            } label: {
-                Label(t("common.delete"), systemImage: "trash")
-            }
-        }
-    }
-
-    private func previewText(_ conversation: Conversation) -> String? {
-        if let last = conversation.messages.last {
-            let text = last.text.replacingOccurrences(of: "\n", with: " ")
-            return text.isEmpty ? (last.images?.isEmpty == false ? "[Photo]" : nil) : text
-        }
-        return nil
-    }
-
-    // MARK: - Boutons bas (style sans fond gris)
-
-    private var newConversationButton: some View {
-        Button {
-            openNewConversation()
-        } label: {
-            Label(t("list.new"), systemImage: "plus")
-        }
-        .buttonStyle(GradientCapsuleButtonStyle())
-        .padding(.horizontal)
-        .padding(.bottom, 6)
-    }
-
-    private var deleteSelectedButton: some View {
-        Button(role: .destructive) {
-            showDeleteSelected = true
-        } label: {
-            Label("\(t("list.delete.selected")) (\(selection.count))", systemImage: "trash")
-        }
-        .buttonStyle(GradientCapsuleButtonStyle())
-        .tint(.red)
-        .padding(.horizontal)
-        .padding(.bottom, 6)
     }
 
     private func start(_ suggestion: String) {
