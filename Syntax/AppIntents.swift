@@ -22,6 +22,7 @@ struct NewConversationIntent: AppIntent {
 }
 
 struct SyntaxShortcuts: AppShortcutsProvider {
+    @AppShortcutsBuilder
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: NewConversationIntent(),

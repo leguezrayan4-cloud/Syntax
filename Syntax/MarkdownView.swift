@@ -15,6 +15,14 @@ struct MarkdownView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private static func headingFont(_ level: Int) -> Font {
+        switch level {
+        case ...1: return .title3.weight(.bold)
+        case 2: return .headline
+        default: return .subheadline.weight(.semibold)
+        }
+    }
+
     @ViewBuilder
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
@@ -24,7 +32,7 @@ struct MarkdownView: View {
 
         case .heading(let level, let value):
             Text(inline(value))
-                .font(level <= 1 ? .title3.weight(.bold) : (level == 2 ? .headline : .subheadline.weight(.semibold)))
+                .font(Self.headingFont(level))
                 .padding(.top, 2)
                 .fixedSize(horizontal: false, vertical: true)
 

@@ -143,12 +143,13 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
 
     var id = UUID()
     let role: Role
-    let text: String
+    var text: String
     var images: [Data]? = nil
     var fileName: String? = nil
     var at: Date = Date()
+    var edited: Bool = false
 
-    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at }
+    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited }
 
     init(role: Role, text: String, images: [Data]? = nil, fileName: String? = nil, at: Date = Date()) {
         self.role = role
@@ -166,6 +167,7 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
         images = try? c.decode([Data].self, forKey: .images)
         fileName = try? c.decode(String.self, forKey: .fileName)
         at = (try? c.decode(Date.self, forKey: .at)) ?? Date.distantPast
+        edited = (try? c.decode(Bool.self, forKey: .edited)) ?? false
     }
 }
 
@@ -188,8 +190,10 @@ struct Conversation: Identifiable, Codable, Equatable {
     var pinned: Bool = false
     var autoTitleDone: Bool = false
     var projectId: String? = nil
+    /// Dernière interaction (envoi ou modification) : pilote le libellé « Il y a … ».
+    var lastInteractionAt: Date = Date()
 
-    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone, projectId }
+    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone, projectId, lastInteractionAt }
 
     init(
         id: String = UUID().uuidString,
@@ -219,6 +223,7 @@ struct Conversation: Identifiable, Codable, Equatable {
         pinned = (try? c.decode(Bool.self, forKey: .pinned)) ?? false
         autoTitleDone = (try? c.decode(Bool.self, forKey: .autoTitleDone)) ?? false
         projectId = try? c.decode(String.self, forKey: .projectId)
+        lastInteractionAt = (try? c.decode(Date.self, forKey: .lastInteractionAt)) ?? updatedAt
     }
 }
 
@@ -269,19 +274,60 @@ enum AppSettings {
     static let bottomBarHiddenKey = "bottomBarHidden"
 }
 
+/// Une ligne d'activité de l'IA, avec ses sous-lignes pliables.
+struct ActivityLine: Identifiable, Codable, Equatable {
+    var id = UUID()
+    let label: String
+    var isExpanded: Bool = false
+    var subLines: [ActivitySubLine] = []
+    var createdAt: Date = Date()
+}
+
+/// Sous-ligne d'activité (ex: site consulté avec logo).
+struct ActivitySubLine: Identifiable, Codable, Equatable {
+    var id = UUID()
+    let label: String
+    var icon: String? = nil
+}
+
+/// Titre généré par le questionnaire d'instructions personnalisées.
+struct CustomProfile: Codable, Equatable {
+    var firstName: String = ""
+    var lastName: String = ""
+    var age: String = ""
+    var other: String = ""
+
+    var isEmpty: Bool {
+        firstName.isEmpty && lastName.isEmpty && age.isEmpty && other.isEmpty
+    }
+
+    var summary: String {
+        var parts: [String] = []
+        if !firstName.isEmpty { parts.append("Prénom : \(firstName)") }
+        if !lastName.isEmpty { parts.append("Nom : \(lastName)") }
+        if !age.isEmpty { parts.append("Âge : \(age)") }
+        if !other.isEmpty { parts.append("Autre : \(other)") }
+        return parts.joined(separator: " | ")
+    }
+}
+
 /// Projet regroupant des conversations. `members` et `isShared` servent au partage.
 struct Project: Identifiable, Codable, Equatable {
     var id: String
     var name: String
     var isShared: Bool
     var members: [String]
+    var ownerId: String
     var createdAt: Date
 
-    init(id: String = UUID().uuidString, name: String, isShared: Bool = false, members: [String] = [], createdAt: Date = Date()) {
+    enum CodingKeys: String, CodingKey { case id, name, isShared, members, ownerId, createdAt }
+
+    init(id: String = UUID().uuidString, name: String, isShared: Bool = false, members: [String] = [], ownerId: String = "local-user", createdAt: Date = Date()) {
         self.id = id
         self.name = name
         self.isShared = isShared
         self.members = members
+        self.ownerId = ownerId
         self.createdAt = createdAt
     }
 
@@ -291,6 +337,7 @@ struct Project: Identifiable, Codable, Equatable {
         name = (try? c.decode(String.self, forKey: .name)) ?? "Projet"
         isShared = (try? c.decode(Bool.self, forKey: .isShared)) ?? false
         members = (try? c.decode([String].self, forKey: .members)) ?? []
+        ownerId = (try? c.decode(String.self, forKey: .ownerId)) ?? "local-user"
         createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
     }
 }

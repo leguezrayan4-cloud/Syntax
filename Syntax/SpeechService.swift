@@ -31,7 +31,7 @@ final class SpeechService: ObservableObject {
         errorText = nil
         transcript = ""
 
-        let speechStatus = await withCheckedContinuation { continuation in
+        let speechStatus: SFSpeechRecognizerAuthorizationStatus = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
             }
@@ -41,7 +41,7 @@ final class SpeechService: ObservableObject {
             return
         }
 
-        let micGranted = await withCheckedContinuation { continuation in
+        let micGranted: Bool = await withCheckedContinuation { continuation in
             AVAudioSession.sharedInstance().requestRecordPermission { granted in
                 continuation.resume(returning: granted)
             }
