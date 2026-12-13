@@ -9,6 +9,15 @@ enum Theme {
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
     static let background = Color(red: 0.07, green: 0.07, blue: 0.09)
+    /// Arrière-plan de l'app : le dégradé orange, assombri vers le bas.
+    static let backgroundGradient = LinearGradient(
+        colors: [
+            Color(red: 0.42, green: 0.19, blue: 0.02),
+            Color(red: 0.16, green: 0.09, blue: 0.04),
+            Color(red: 0.06, green: 0.06, blue: 0.08)
+        ],
+        startPoint: .top, endPoint: .bottom
+    )
     static let card = Color.white.opacity(0.06)
     /// Version unie du dégradé, pour les fonds translucides (iOS 16 compatible).
     static let accent = Color(red: 1.0, green: 0.45, blue: 0.0)
@@ -33,5 +42,18 @@ struct GradientCapsuleButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.85 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// Style terminal de toute l'app : toutes les polices système passent en chasse fixe
+/// (iOS 16.1 et plus). Les polices personnalisées (réponses de l'IA) ne sont pas touchées.
+struct TerminalTheme: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.1, *) {
+            content.fontDesign(.monospaced)
+        } else {
+            content
+        }
     }
 }

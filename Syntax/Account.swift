@@ -90,12 +90,12 @@ final class AccountSession: ObservableObject {
         errorText = nil
     }
 
-    func register(name: String, email: String, password: String, signupCode: String) async {
+    func register(name: String, email: String, password: String) async {
         busy = true
         defer { busy = false }
         do {
             adopt(try await post("/api/auth/register", [
-                "name": name, "email": email, "password": password, "signupCode": signupCode
+                "name": name, "email": email, "password": password
             ]))
         } catch {
             errorText = error.localizedDescription
@@ -135,14 +135,12 @@ struct AccountSettingsView: View {
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
-    @State private var signupCode = ""
 
     private var canSubmit: Bool {
         let emailOK = email.contains("@")
         let passwordOK = password.count >= 8
         if mode == 1 {
             return emailOK && passwordOK && !name.trimmingCharacters(in: .whitespaces).isEmpty
-                && !signupCode.trimmingCharacters(in: .whitespaces).isEmpty
         }
         return emailOK && !password.isEmpty
     }
@@ -181,22 +179,13 @@ struct AccountSettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("Mot de passe (8 caractères minimum)", text: $password)
-                    if mode == 1 {
-                        SecureField("Code d'inscription", text: $signupCode)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                } footer: {
-                    if mode == 1 {
-                        Text("L'inscription demande le code donné par la personne qui gère le serveur.")
-                    }
                 }
 
                 Section {
                     Button {
                         Task {
                             if mode == 1 {
-                                await session.register(name: name, email: email, password: password, signupCode: signupCode)
+                                await session.register(name: name, email: email, password: password)
                             } else {
                                 await session.login(email: email, password: password)
                             }

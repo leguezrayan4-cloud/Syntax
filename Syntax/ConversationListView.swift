@@ -292,6 +292,8 @@ struct ConversationListView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Rectangle().fill(Theme.backgroundGradient).ignoresSafeArea())
         .environment(\.editMode, .constant(isEditing ? .active : .inactive))
     }
 

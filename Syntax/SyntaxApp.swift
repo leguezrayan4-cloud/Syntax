@@ -18,6 +18,9 @@ struct SyntaxApp: App {
 
     init() {
         Notifier.setup()
+        // Listes et formulaires transparents : le dégradé de l'app reste visible derrière.
+        UICollectionView.appearance().backgroundColor = .clear
+        UITableView.appearance().backgroundColor = .clear
         let store = ConversationStore()
         _store = StateObject(wrappedValue: store)
         sync = SyncService(store: store)
@@ -26,6 +29,9 @@ struct SyntaxApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack(alignment: .top) {
+                Rectangle()
+                    .fill(Theme.backgroundGradient)
+                    .ignoresSafeArea()
                 TabView(selection: $selectedTab) {
                     ConversationListView(store: store, tabBarHidden: $tabBarHidden)
                         .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
@@ -56,6 +62,8 @@ struct SyntaxApp: App {
                 }
             }
             .preferredColorScheme(appearance.colorScheme)
+            .modifier(TerminalTheme())
+            .scrollContentBackground(.hidden)
             .dynamicTypeSize((TextSizeOption(rawValue: textSizeOption) ?? .system).range)
             .environmentObject(store)
             .onAppear {

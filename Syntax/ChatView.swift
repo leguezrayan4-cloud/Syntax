@@ -117,7 +117,7 @@ struct ChatView: View {
             quotaBar
             inputBar
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Rectangle().fill(Theme.backgroundGradient).ignoresSafeArea())
         .overlay {
             if chatLocked {
                 chatLockOverlay
@@ -710,7 +710,7 @@ struct ChatView: View {
 
     private var chatLockOverlay: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
+            Rectangle().fill(Theme.backgroundGradient).ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 40))
@@ -804,14 +804,7 @@ struct ChatView: View {
     /// Bulle d'activité et de réponse en cours de génération.
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                SyntaxTypingAnimation()
-                if let activity = session.activity {
-                    Text(activity)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            SyntaxTypingAnimation()
             if !session.activities.isEmpty {
                 activitySection(session.activities)
             }
@@ -841,11 +834,11 @@ struct ChatView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     attachmentsRow(message)
-                    if !message.text.isEmpty {
-                        textContent(message)
-                    }
                     if let lines = message.activities, !lines.isEmpty {
                         activitySection(lines)
+                    }
+                    if !message.text.isEmpty {
+                        textContent(message)
                     }
                     if message.edited {
                         Text("modifié")
@@ -1087,7 +1080,7 @@ extension UIImage {
 /// Animation de réflexion, style terminal : « $ Syntax » s'écrit lettre par lettre,
 /// puis le curseur clignote pendant que l'IA travaille.
 struct SyntaxTypingAnimation: View {
-    private let word = Array("Syntax")
+    private let word = Array("Syntax…")
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.05)) { context in

@@ -54,7 +54,7 @@ struct LockScreen: View {
 
     var body: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
+            Rectangle().fill(Theme.backgroundGradient).ignoresSafeArea()
 
             VStack(spacing: 22) {
                 ZStack {
