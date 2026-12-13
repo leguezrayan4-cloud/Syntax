@@ -1,4 +1,5 @@
 import SwiftUI
+import LocalAuthentication
 
 enum TextSizeOption: String, CaseIterable, Identifiable {
     case system, small, normal, large, xlarge
@@ -164,6 +165,7 @@ private struct GeneralSettingsView: View {
     @AppStorage("aiModel") private var aiModel = AIModel.free.rawValue
     @AppStorage(AppSettings.customInstructionsKey) private var customInstructions = ""
     @State private var showProfileForm = false
+    @State private var showClearConfirm = false
     @EnvironmentObject private var store: ConversationStore
     @ObservedObject private var offline = OfflineQueue.shared
 
@@ -298,17 +300,12 @@ private struct AccessibilitySettingsView: View {
 private struct AppearanceSettingsView: View {
     @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
 
-    var appearance: AppearanceMode {
-        get { AppearanceMode(rawValue: appearanceRaw) ?? .system }
-        set { appearanceRaw = newValue.rawValue }
-    }
-
     var body: some View {
         List {
             Section {
-                Picker("Mode d'apparence", selection: $appearance) {
+                Picker("Mode d'apparence", selection: $appearanceRaw) {
                     ForEach(AppearanceMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Text(mode.rawValue).tag(mode.rawValue)
                     }
                 }
                 .pickerStyle(.inline)

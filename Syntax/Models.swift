@@ -187,8 +187,9 @@ struct Conversation: Identifiable, Codable, Equatable {
     var deleted: Bool = false
     var pinned: Bool = false
     var autoTitleDone: Bool = false
+    var projectId: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone }
+    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone, projectId }
 
     init(
         id: String = UUID().uuidString,
@@ -217,6 +218,7 @@ struct Conversation: Identifiable, Codable, Equatable {
         deleted = (try? c.decode(Bool.self, forKey: .deleted)) ?? false
         pinned = (try? c.decode(Bool.self, forKey: .pinned)) ?? false
         autoTitleDone = (try? c.decode(Bool.self, forKey: .autoTitleDone)) ?? false
+        projectId = try? c.decode(String.self, forKey: .projectId)
     }
 }
 
@@ -263,4 +265,32 @@ enum AppSettings {
     static let customInstructionsKey = "customInstructions"
     static let textSizeKey = "textSizeOption"
     static let faceIDKey = "faceIDEnabled"
+    static let appearanceKey = "appearanceMode"
+    static let bottomBarHiddenKey = "bottomBarHidden"
+}
+
+/// Projet regroupant des conversations. `members` et `isShared` servent au partage.
+struct Project: Identifiable, Codable, Equatable {
+    var id: String
+    var name: String
+    var isShared: Bool
+    var members: [String]
+    var createdAt: Date
+
+    init(id: String = UUID().uuidString, name: String, isShared: Bool = false, members: [String] = [], createdAt: Date = Date()) {
+        self.id = id
+        self.name = name
+        self.isShared = isShared
+        self.members = members
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        name = (try? c.decode(String.self, forKey: .name)) ?? "Projet"
+        isShared = (try? c.decode(Bool.self, forKey: .isShared)) ?? false
+        members = (try? c.decode([String].self, forKey: .members)) ?? []
+        createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
+    }
 }

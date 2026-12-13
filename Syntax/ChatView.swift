@@ -69,91 +69,7 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(messages) { message in
-                            bubble(message)
-                                .id(message.id)
-                        }
-                        if session.busy {
-                            liveBubble
-                        }
-                        if let error = session.errorText {
-                            Text(error)
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
-                        Color.clear.frame(height: 1)
-                            .id("bottom")
-                            .background(GeometryReader { proxy in
-                                Color.clear.preference(key: BottomOffsetKey.self, value: proxy.frame(in: .named("scroll")).minY)
-                            })
-                    }
-                    .padding()
-                    .animation(.easeOut(duration: 0.2), value: messages.count)
-                }
-                .coordinateSpace(name: "scroll")
-                .background(GeometryReader { geo in
-                    Color.clear
-                        .onAppear { viewportHeight = geo.size.height }
-                        .onChange(of: geo.size.height) { height in viewportHeight = height }
-                })
-                .onPreferenceChange(BottomOffsetKey.self) { minY in
-                    // Le bouton flèche ne s'affiche que si on est vraiment loin du bas
-                    isNearBottom = minY < viewportHeight + 80
-                }
-                .overlay(alignment: .bottom) {
-                    // Flèche "aller en bas" centrée, pas en bas à droite
-                    if !isNearBottom {
-                        Button {
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                proxy.scrollTo("bottom", anchor: .bottom)
-                            }
-                            Haptics.play(.navigation)
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(Theme.accent))
-                                .shadow(radius: 4)
-                        }
-                        .padding(.bottom, 14)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                // Quand un nouveau message arrive, on scroll seulement si on est déjà en bas
-                .onChange(of: messages.count) { _ in
-                    if isNearBottom {
-                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                }
-                .onChange(of: session.draft) { _ in
-                    if isNearBottom {
-                        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                }
-                .onChange(of: session.activity) { _ in
-                    if isNearBottom {
-                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                }
-                .onAppear {
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
-            }
-            .contentShape(Rectangle())
-            // Fermer le clavier en glissant vers le bas sur la conversation
-            .gesture(
-                DragGesture(minimumDistance: 30)
-                    .onEnded { value in
-                        if value.translation.height > 60 {
-                            inputFocused = false
-                        }
-                    }
-            )
-            .onTapGesture { inputFocused = false }
+            transcript
 
             quotaBar
             inputBar
@@ -284,6 +200,96 @@ struct ChatView: View {
             return
         }
         sharePayload = SharePayload(items: [url])
+    }
+
+    // MARK: - Transcription (extraite de body pour alléger le type-checker)
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(messages) { message in
+                        bubble(message)
+                            .id(message.id)
+                    }
+                    if session.busy {
+                        liveBubble
+                    }
+                    if let error = session.errorText {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                    Color.clear.frame(height: 1)
+                        .id("bottom")
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: BottomOffsetKey.self, value: proxy.frame(in: .named("scroll")).minY)
+                        })
+                }
+                .padding()
+                .animation(.easeOut(duration: 0.2), value: messages.count)
+            }
+            .coordinateSpace(name: "scroll")
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { viewportHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { height in viewportHeight = height }
+            })
+            .onPreferenceChange(BottomOffsetKey.self) { minY in
+                // Le bouton flèche ne s'affiche que si on est vraiment loin du bas
+                isNearBottom = minY < viewportHeight + 80
+            }
+            .overlay(alignment: .bottom) {
+                // Flèche "aller en bas" centrée, pas en bas à droite
+                if !isNearBottom {
+                    Button {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                        Haptics.play(.navigation)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Theme.accent))
+                            .shadow(radius: 4)
+                    }
+                    .padding(.bottom, 14)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            // Quand un nouveau message arrive, on scroll seulement si on est déjà en bas
+            .onChange(of: messages.count) { _ in
+                if isNearBottom {
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .onChange(of: session.draft) { _ in
+                if isNearBottom {
+                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .onChange(of: session.activity) { _ in
+                if isNearBottom {
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .onAppear {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+        .contentShape(Rectangle())
+        // Fermer le clavier en glissant vers le bas sur la conversation
+        .gesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded { value in
+                    if value.translation.height > 60 {
+                        inputFocused = false
+                    }
+                }
+        )
+        .onTapGesture { inputFocused = false }
     }
 
     // MARK: - Barre de quota / file d'attente
@@ -433,7 +439,7 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: speech.isRecording ? "stop.fill" : "mic.fill")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(speech.isRecording ? .white : .white)
+                            .foregroundStyle(Color.white)
                             .frame(width: 34, height: 34)
                             .background(Circle().fill(speech.isRecording ? Color.red : Color.white.opacity(0.1)))
                     }
