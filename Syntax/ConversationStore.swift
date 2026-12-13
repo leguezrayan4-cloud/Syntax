@@ -21,6 +21,7 @@ final class ConversationStore: ObservableObject {
     @Published private(set) var conversations: [Conversation] = []
     @Published private(set) var isSyncing = false
     @Published private(set) var lastSyncError: String?
+    @Published private(set) var projects: [Project] = []
 
     private let fileURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -28,8 +29,15 @@ final class ConversationStore: ObservableObject {
         return dir.appendingPathComponent("conversations.json")
     }()
 
+    private let projectsFileURL: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("projects.json")
+    }()
+
     init() {
         load()
+        loadProjects()
     }
 
     /// Conversations visibles (les tombstones ne s'affichent jamais).
@@ -38,6 +46,22 @@ final class ConversationStore: ObservableObject {
     func conversation(_ id: String) -> Conversation? {
         conversations.first { $0.id == id }
     }
+
+    func project(_ id: String) -> Project? {
+        projects.first { $0.id == id }
+    }
+
+    /// Conversations qui ne sont dans aucun projet.
+    var unassignedConversations: [Conversation] {
+        visible.filter { $0.projectId == nil }
+    }
+
+    /// Conversations d'un projet donné.
+    func conversations(in project: Project) -> [Conversation] {
+        visible.filter { $0.projectId == project.id }
+    }
+
+    // MARK: - Conversations
 
     @discardableResult
     func create(title: String = "Nouvelle conversation") -> String {
@@ -52,6 +76,7 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].messages.append(message)
         conversations[index].updatedAt = Date()
+        conversations[index].lastInteractionAt = Date()  // remise à zéro du timer
         let userCount = conversations[index].messages.filter { $0.role == .user }.count
         if message.role == .user, userCount == 1, !conversations[index].autoTitleDone {
             conversations[index].title = Self.title(from: message.text)
@@ -74,6 +99,7 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].pinned.toggle()
         conversations[index].updatedAt = Date()
+        // lastInteractionAt n'est PAS modifié : l'épinglage ne remet pas le timer à zéro
         sortAndSave()
         Haptics.play(.importantAction)
         Task { await push() }
@@ -101,9 +127,23 @@ final class ConversationStore: ObservableObject {
         Task { await push() }
     }
 
+    /// Modifie un message utilisateur (édition) et met à jour le timer.
+    func editMessage(conversationId: String, messageId: UUID, newText: String) {
+        guard let cIndex = conversations.firstIndex(where: { $0.id == conversationId }),
+              let mIndex = conversations[cIndex].messages.firstIndex(where: { $0.id == messageId }),
+              conversations[cIndex].messages[mIndex].role == .user else { return }
+        conversations[cIndex].messages[mIndex].text = newText
+        conversations[cIndex].messages[mIndex].edited = true
+        conversations[cIndex].updatedAt = Date()
+        conversations[cIndex].lastInteractionAt = Date()
+        sortAndSave()
+        Task { await push() }
+    }
+
     /// Supprime une ou plusieurs conversations. Pose un tombstone localement
     /// (masqué immédiatement de l'UI via `visible`) et propage au serveur.
-    func delete(_ ids: Set<String>) {
+    /// Si une génération est en cours, on demande son arrêt côté serveur.
+    func delete(_ ids: Set<String>, cancelGenerations: [String] = []) {
         guard !ids.isEmpty else { return }
         let now = Date()
         for index in conversations.indices where ids.contains(conversations[index].id) {
@@ -113,9 +153,99 @@ final class ConversationStore: ObservableObject {
         }
         save()
         Task { await push() }
+
+        // Annuler les générations en cours pour ces conversations
+        for convId in cancelGenerations {
+            Task { await cancelGenerationForConversation(convId) }
+        }
     }
 
     func delete(_ id: String) { delete([id]) }
+
+    /// Demande l'arrêt d'une génération en cours pour une conversation donnée.
+    private func cancelGenerationForConversation(_ conversationId: String) async {
+        let client = SyntaxServerClient(
+            baseURL: ServerCredentials.baseURL,
+            apiKey: ServerCredentials.apiKey,
+            deviceID: ServerCredentials.deviceID,
+            modelTier: AIModel(rawValue: UserDefaults.standard.string(forKey: "aiModel") ?? "") ?? .free
+        )
+        do {
+            let list = try await client.generations(conversationId: conversationId)
+            if let active = list.first(where: { ["queued", "running"].contains($0.status) }) {
+                _ = try? await client.cancelGeneration(id: active.id)
+            }
+        } catch {
+            // Ignore : hors ligne, le serveur gérera à la reconnexion
+        }
+    }
+
+    // MARK: - Projets
+
+    func createProject(name: String) {
+        let project = Project(name: name)
+        projects.append(project)
+        saveProjects()
+        Task { await pushProjects() }
+    }
+
+    func deleteProject(_ id: String) {
+        // On retire le projet des conversations qui y étaient (elles reviennent non assignées)
+        for index in conversations.indices where conversations[index].projectId == id {
+            conversations[index].projectId = nil
+        }
+        projects.removeAll { $0.id == id }
+        save()
+        saveProjects()
+        Task { await push() }
+        Task { await pushProjects() }
+    }
+
+    func addConversations(_ conversationIds: [String], to projectId: String) {
+        for cid in conversationIds {
+            if let index = conversations.firstIndex(where: { $0.id == cid }) {
+                conversations[index].projectId = projectId
+            }
+        }
+        sortAndSave()
+        Task { await push() }
+    }
+
+    func removeConversationFromProject(_ conversationId: String) {
+        guard let index = conversations.firstIndex(where: { $0.id == conversationId }) else { return }
+        conversations[index].projectId = nil
+        sortAndSave()
+        Task { await push() }
+    }
+
+    func toggleProjectShared(_ id: String) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[index].isShared.toggle()
+        if projects[index].isShared && !projects[index].members.contains("local-user") {
+            projects[index].members.append("local-user")
+        }
+        saveProjects()
+        Task { await pushProjects() }
+    }
+
+    func addMember(_ userId: String, to projectId: String) {
+        guard let index = projects.firstIndex(where: { $0.id == projectId }),
+              !projects[index].members.contains(userId) else { return }
+        projects[index].members.append(userId)
+        saveProjects()
+        Task { await pushProjects() }
+    }
+
+    func removeMember(_ userId: String, from projectId: String) {
+        guard let index = projects.firstIndex(where: { $0.id == projectId }) else { return }
+        projects[index].members.removeAll { $0 == userId }
+        saveProjects()
+        Task { await pushProjects() }
+    }
+
+    func banMember(_ userId: String, from projectId: String) {
+        removeMember(userId, from: projectId)
+    }
 
     // MARK: - Synchronisation serveur
 
@@ -204,5 +334,44 @@ final class ConversationStore: ObservableObject {
         if let data = try? SyntaxJSON.encoder.encode(conversations) {
             try? data.write(to: fileURL)
         }
+    }
+
+    // MARK: - Projets persistence
+
+    private func loadProjects() {
+        guard let data = try? Data(contentsOf: projectsFileURL),
+              let decoded = try? SyntaxJSON.decoder.decode([Project].self, from: data) else { return }
+        projects = decoded
+    }
+
+    private func saveProjects() {
+        if let data = try? SyntaxJSON.encoder.encode(projects) {
+            try? data.write(to: projectsFileURL)
+        }
+    }
+
+    private func pushProjects() async {
+        guard ServerCredentials.isConfigured else { return }
+        do {
+            let merged = try await client().pushProjects(projects)
+            reconcileProjects(with: merged)
+        } catch {
+            // Ignore hors-ligne
+        }
+    }
+
+    private func reconcileProjects(with remote: [Project]) {
+        var byId = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+        for remoteProj in remote {
+            if let local = byId[remoteProj.id] {
+                if remoteProj.createdAt >= local.createdAt {
+                    byId[remoteProj.id] = remoteProj
+                }
+            } else {
+                byId[remoteProj.id] = remoteProj
+            }
+        }
+        projects = Array(byId.values).sorted { $0.createdAt > $1.createdAt }
+        saveProjects()
     }
 }

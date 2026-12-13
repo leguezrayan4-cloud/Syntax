@@ -12,7 +12,7 @@ final class ChatSession: ObservableObject {
     @Published var quota: Quota?
     @Published var draft = ""              // texte reçu pendant la génération
     @Published var activity: String?       // dernière étape signalée par le serveur
-    @Published var activities: [String] = []
+    @Published var activities: [String] = []   // lignes d'activité persistantes
     @Published var recoveredText: String?
 
     private let conversationID: String
@@ -21,6 +21,13 @@ final class ChatSession: ObservableObject {
 
     private static let terminalStatuses: Set<String> = ["done", "cancelled", "failed", "interrupted"]
     private static let activeStatuses: Set<String> = ["queued", "running"]
+
+    /// Libellés techniques côté serveur à ne jamais afficher à l'utilisateur.
+    private static let hiddenActivityLabels: Set<String> = [
+        "Demande reçue", "Connexion à Ollama", "Connexion à ollama",
+        "Génération de la réponse", "Rédaction de la réponse",
+        "Modèle sans outils, réponse directe"
+    ]
 
     init(conversationID: String, store: ConversationStore) {
         self.conversationID = conversationID
@@ -58,8 +65,9 @@ final class ChatSession: ObservableObject {
         await dispatch()
     }
 
-    /// Régénère la dernière réponse : retire la réponse précédente, puis
-    /// renvoie la même demande (sans dupliquer le message de l'utilisateur).
+    /// Régénère la dernière réponse de l'assistant : retire celle-ci, puis
+    /// renvoie la même demande. Cible toujours le dernier message assistant,
+    /// même si d'autres messages utilisateur ont été envoyés entre-temps.
     func regenerate() async {
         guard !busy, let conversation = store.conversation(conversationID) else { return }
         if conversation.messages.last?.role == .assistant {
@@ -162,6 +170,9 @@ final class ChatSession: ObservableObject {
             if !latest.text.isEmpty {
                 store.append(DisplayMessage(role: .assistant, text: latest.text, at: Date()), to: conversationID)
                 ToastCenter.shared.show(.info, "Réponse partielle récupérée")
+            } else {
+                // Ligne d'activité persistante pour l'annulation
+                recordActivity("Génération annulée")
             }
         case "interrupted":
             errorText = "Le serveur a redémarré pendant la génération. La réponse partielle est conservée."
@@ -195,6 +206,7 @@ final class ChatSession: ObservableObject {
             busy = false
             currentID = nil
             activity = nil
+            // Les activités restent visibles : on ne les vide pas à la fin.
         }
 
         var cursor = 0
@@ -244,6 +256,8 @@ final class ChatSession: ObservableObject {
             // Le titre ne doit pas bloquer la saisie : il arrive après coup.
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
         case "cancelled":
+            // Ligne d'activité persistante pour l'annulation
+            recordActivity("Génération annulée")
             ToastCenter.shared.show(.info, "Génération arrêtée")
         case "interrupted":
             errorText = "Le serveur a redémarré pendant la génération. La réponse partielle est conservée."
@@ -271,10 +285,12 @@ final class ChatSession: ObservableObject {
 
     private func recordActivity(_ label: String?) {
         guard let label, !label.isEmpty else { return }
+        // Ne jamais afficher les lignes techniques côté serveur
+        guard !Self.hiddenActivityLabels.contains(label) else { return }
         activity = label
         if activities.last != label {
             activities.append(label)
-            if activities.count > 6 { activities.removeFirst(activities.count - 6) }
+            // On ne limite plus le nombre : les lignes restent visibles
         }
     }
 

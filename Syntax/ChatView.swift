@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showFileImporter = false
+    @State private var showAttachments = false
     @State private var sharePayload: SharePayload?
     @State private var showSettings = false
     @State private var showRename = false
@@ -29,6 +30,8 @@ struct ChatView: View {
     @State private var isNearBottom = true
     @State private var viewportHeight: CGFloat = 600
     @State private var didAutoSend = false
+    @State private var editingMessageId: UUID? = nil
+    @State private var editText = ""
 
     init(
         conversationID: String,
@@ -38,21 +41,30 @@ struct ChatView: View {
     ) {
         self.conversationID = conversationID
         self.initialPrompt = initialPrompt
-        _store = ObservedObject(wrappedValue: store)
+        self.store = store
         _tabBarHidden = tabBarHidden
         _session = StateObject(wrappedValue: ChatSession(conversationID: conversationID, store: store))
     }
 
+    private var conversation: Conversation? {
+        store.conversation(conversationID)
+    }
+
     private var messages: [DisplayMessage] {
-        store.conversation(conversationID)?.messages ?? []
+        conversation?.messages ?? []
     }
 
     private var title: String {
-        store.conversation(conversationID)?.title ?? "Conversation"
+        conversation?.title ?? "Conversation"
     }
 
     private var canSend: Bool {
         (!input.trimmingCharacters(in: .whitespaces).isEmpty || !pendingImages.isEmpty) && !session.busy
+    }
+
+    // Quand on édite un message, on montre le champ d'édition à la place de la saisie normale
+    private var isEditingMessage: Bool {
+        editingMessageId != nil
     }
 
     var body: some View {
@@ -88,9 +100,11 @@ struct ChatView: View {
                         .onChange(of: geo.size.height) { height in viewportHeight = height }
                 })
                 .onPreferenceChange(BottomOffsetKey.self) { minY in
+                    // Le bouton flèche ne s'affiche que si on est vraiment loin du bas
                     isNearBottom = minY < viewportHeight + 80
                 }
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .bottom) {
+                    // Flèche "aller en bas" centrée, pas en bas à droite
                     if !isNearBottom {
                         Button {
                             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
@@ -98,18 +112,18 @@ struct ChatView: View {
                             }
                             Haptics.play(.navigation)
                         } label: {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 15, weight: .bold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 38, height: 38)
-                                .background(Circle().fill(Theme.gradient))
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(Theme.accent))
                                 .shadow(radius: 4)
                         }
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 14)
                         .transition(.scale.combined(with: .opacity))
                     }
                 }
+                // Quand un nouveau message arrive, on scroll seulement si on est déjà en bas
                 .onChange(of: messages.count) { _ in
                     if isNearBottom {
                         withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -130,6 +144,15 @@ struct ChatView: View {
                 }
             }
             .contentShape(Rectangle())
+            // Fermer le clavier en glissant vers le bas sur la conversation
+            .gesture(
+                DragGesture(minimumDistance: 30)
+                    .onEnded { value in
+                        if value.translation.height > 60 {
+                            inputFocused = false
+                        }
+                    }
+            )
             .onTapGesture { inputFocused = false }
 
             quotaBar
@@ -155,12 +178,11 @@ struct ChatView: View {
             Speaker.stop()
         }
         .onChange(of: scenePhase) { phase in
-            // Au retour au premier plan, on récupère la suite ou la réponse
-            // d'une génération qui a continué côté serveur.
             if phase == .active {
                 Task { await session.resumeIfNeeded() }
             }
         }
+        // Menu "..." : retiré "Régénérer" et "Réglages", export regroupé en "Exporter"
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -171,31 +193,9 @@ struct ChatView: View {
                         Label(t("common.rename"), systemImage: "pencil")
                     }
                     Button {
-                        sharePayload = SharePayload(items: [ConversationExporter.text(store.conversation(conversationID) ?? Conversation(title: title))])
+                        showExportFormat = true
                     } label: {
-                        Label("Exporter en texte", systemImage: "doc.text")
-                    }
-                    Button {
-                        if let conversation = store.conversation(conversationID),
-                           let url = ConversationExporter.pdf(conversation) {
-                            sharePayload = SharePayload(items: [url])
-                        } else {
-                            ToastCenter.shared.show(.error, "Export PDF impossible.")
-                        }
-                    } label: {
-                        Label("Exporter en PDF", systemImage: "doc.richtext")
-                    }
-                    Button {
-                        Task { await session.regenerate() }
-                    } label: {
-                        Label("Régénérer la réponse", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(session.busy || messages.isEmpty)
-                    Divider()
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Label(t("settings.title"), systemImage: "gearshape")
+                        Label(t("chat.export"), systemImage: "square.and.arrow.down")
                     }
                     Divider()
                     Button(role: .destructive) {
@@ -227,8 +227,12 @@ struct ChatView: View {
         ) { result in
             handleFileResult(result)
         }
+        // Dictée : le texte dicté s'ajoute au texte existant, ne remplace pas
         .onChange(of: speech.transcript) { value in
-            if speech.isRecording, !value.isEmpty { input = value }
+            if speech.isRecording, !value.isEmpty {
+                input = input + value
+                speech.resetTranscript()
+            }
         }
         .alert(t("common.rename"), isPresented: $showRename) {
             TextField(t("common.rename"), text: $newTitle)
@@ -241,6 +245,10 @@ struct ChatView: View {
         }
         .confirmationDialog(t("common.delete"), isPresented: $showDelete, titleVisibility: .visible) {
             Button(t("common.delete"), role: .destructive) {
+                // Annuler la génération en cours avant de supprimer
+                if session.busy {
+                    session.stop()
+                }
                 store.delete(conversationID)
                 ToastCenter.shared.show(.info, t("toast.deleted"))
                 Haptics.play(.warning)
@@ -248,6 +256,34 @@ struct ChatView: View {
             }
             Button(t("common.cancel"), role: .cancel) {}
         }
+        // Boîte de dialogue pour choisir le format d'export
+        .confirmationDialog(t("chat.export.format"), isPresented: $showExportFormat, titleVisibility: .visible) {
+            Button(t("chat.export.text")) {
+                exportAsText()
+            }
+            Button(t("chat.export.pdf")) {
+                exportAsPDF()
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        }
+    }
+
+    // MARK: - Export
+
+    @State private var showExportFormat = false
+
+    private func exportAsText() {
+        guard let conversation = conversation else { return }
+        sharePayload = SharePayload(items: [ConversationExporter.text(conversation)])
+    }
+
+    private func exportAsPDF() {
+        guard let conversation = conversation,
+              let url = ConversationExporter.pdf(conversation) else {
+            ToastCenter.shared.show(.error, "Export PDF impossible.")
+            return
+        }
+        sharePayload = SharePayload(items: [url])
     }
 
     // MARK: - Barre de quota / file d'attente
@@ -327,77 +363,115 @@ struct ChatView: View {
                 .padding(.horizontal)
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 6) {
+                // Bouton + : Fichier ou photo (plus "fichier texte ou photo")
                 Menu {
                     Button {
                         showPhotos = true
                     } label: {
-                        Label("Photos", systemImage: "photo")
+                        Label("Photos et vidéos", systemImage: "photo.on.rectangle.angled")
                     }
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label("Fichier texte", systemImage: "doc")
+                        Label("Fichier", systemImage: "doc")
                     }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 34, height: 34)
                         .background(Circle().fill(Color.white.opacity(0.1)))
                 }
 
-                TextField(t("chat.placeholder"), text: $input, axis: .vertical)
-                    .focused($inputFocused)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
-
-                Button {
-                    speech.toggle()
-                    Haptics.play(.navigation)
-                } label: {
-                    Image(systemName: speech.isRecording ? "waveform.circle.fill" : "mic")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(speech.isRecording ? .red : .white)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
-                }
-
-                if session.busy {
+                // Quand on édite un message, on montre le champ d'édition et un bouton valider/annuler
+                if isEditingMessage, let editingId = editingMessageId,
+                   let msg = messages.first(where: { $0.id == editingId }) {
+                    TextField("Modifier le message", text: $editText, axis: .vertical)
+                        .focused($inputFocused)
+                        .lineLimit(1...3)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
                     Button {
-                        Haptics.play(.warning)
-                        session.stop()
+                        editText = ""
+                        editingMessageId = nil
                     } label: {
-                        ZStack {
-                            Circle().fill(Color.white.opacity(0.14))
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                        .frame(width: 42, height: 42)
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.red.opacity(0.8)))
                     }
+                    Button {
+                        if let editingId = editingMessageId {
+                            store.editMessage(conversationId: conversationID, messageId: editingId, newText: editText)
+                        }
+                        editText = ""
+                        editingMessageId = nil
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Theme.accent))
+                    }
+                    .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } else {
-                    Button(action: sendCurrent) {
-                        ZStack {
-                            Circle().fill(Color.white.opacity(0.1))
-                            Circle()
-                                .fill(Theme.gradient)
-                                .opacity(canSend ? 1 : 0)
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(canSend ? Color.white : Color.secondary)
-                        }
-                        .frame(width: 42, height: 42)
-                        .animation(.easeInOut(duration: 0.2), value: canSend)
+                    TextField(t("chat.placeholder"), text: $input, axis: .vertical)
+                        .focused($inputFocused)
+                        .lineLimit(1...5)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+
+                    // Bouton dictée : affiche un carré quand on enregistre, cliquer pour arrêter
+                    Button {
+                        speech.toggle()
+                        Haptics.play(.navigation)
+                    } label: {
+                        Image(systemName: speech.isRecording ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(speech.isRecording ? .white : .white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(speech.isRecording ? Color.red : Color.white.opacity(0.1)))
                     }
-                    .disabled(!canSend)
+
+                    if session.busy {
+                        Button {
+                            Haptics.play(.warning)
+                            session.stop()
+                        } label: {
+                            ZStack {
+                                Circle().fill(Color.white.opacity(0.14))
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                            .frame(width: 36, height: 36)
+                        }
+                    } else {
+                        // Flèche "valider et envoyer" (une seule flèche)
+                        Button(action: sendCurrent) {
+                            ZStack {
+                                Circle().fill(Color.white.opacity(0.1))
+                                Circle()
+                                    .fill(Theme.gradient)
+                                    .opacity(canSend ? 1 : 0)
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(canSend ? Color.white : Color.secondary)
+                            }
+                            .frame(width: 36, height: 36)
+                            .animation(.easeInOut(duration: 0.2), value: canSend)
+                        }
+                        .disabled(!canSend)
+                    }
                 }
             }
             .padding(.horizontal)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
         }
     }
 
@@ -432,14 +506,24 @@ struct ChatView: View {
             guard let url = urls.first else { return }
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url),
-                  let text = String(data: data, encoding: .utf8) else {
-                ToastCenter.shared.show(.error, "Fichier illisible (texte UTF-8 attendu).")
+            guard let data = try? Data(contentsOf: url) else {
+                ToastCenter.shared.show(.error, "Fichier illisible.")
                 return
             }
-            let clipped = String(text.prefix(20_000))
-            pendingFileName = url.lastPathComponent
-            input = "Contenu du fichier \(url.lastPathComponent) :\n```\n\(clipped)\n```"
+            let isVideo = ["public.movie", "public.avi", "public.mpeg-4"].contains(url.pathExtension.lowercased())
+                      || ["mp4", "mov", "avi", "mkv"].contains(url.pathExtension.lowercased())
+            if isVideo {
+                pendingFileName = url.lastPathComponent
+                input = "Vidéo jointe : \(url.lastPathComponent)"
+            } else {
+                guard let text = String(data: data, encoding: .utf8) else {
+                    ToastCenter.shared.show(.error, "Fichier illisible (texte UTF-8 attendu).")
+                    return
+                }
+                let clipped = String(text.prefix(20_000))
+                pendingFileName = url.lastPathComponent
+                input = "Contenu du fichier \(url.lastPathComponent) :\n```\n\(clipped)\n```"
+            }
             ToastCenter.shared.show(.success, "Fichier ajouté")
         case .failure:
             ToastCenter.shared.show(.error, "Impossible d'ouvrir ce fichier.")
@@ -451,7 +535,8 @@ struct ChatView: View {
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TypingDots()
+                // Animation "Syntax" style syntaxe (pas les points classiques)
+                SyntaxAnimation()
                 Text(session.activity ?? "L'IA écrit…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -459,13 +544,9 @@ struct ChatView: View {
             if !session.activities.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(Array(session.activities.enumerated()), id: \.offset) { index, activity in
-                        HStack(spacing: 6) {
-                            Image(systemName: index == session.activities.count - 1 ? "ellipsis" : "checkmark.circle")
-                                .font(.system(size: 10))
-                            Text(activity)
-                                .font(.caption2)
-                        }
-                        .foregroundStyle(index == session.activities.count - 1 ? Color.orange : Color.secondary)
+                        ActivityLineView(label: activity)
+                            .font(.caption2)
+                            .foregroundStyle(index == session.activities.count - 1 ? Color.orange : Color.secondary)
                     }
                 }
                 .padding(.leading, 2)
@@ -489,11 +570,16 @@ struct ChatView: View {
                         HStack(spacing: 6) {
                             ForEach(Array(images.enumerated()), id: \.offset) { _, data in
                                 if let image = UIImage(data: data) {
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 130, height: 130)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    // Cliquer sur l'image pour la visualiser
+                                    Button {
+                                        sharePayload = SharePayload(items: [image])
+                                    } label: {
+                                        Image(uiImage: image)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 130, height: 130)
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    }
                                 }
                             }
                         }
@@ -503,7 +589,20 @@ struct ChatView: View {
                             MarkdownView(text: message.text)
                                 .textSelection(.enabled)
                         } else {
+                            // Message utilisateur : afficher le texte édité si applicable
                             Text(message.text)
+                                .contextMenu {
+                                    Button {
+                                        startEditing(message)
+                                    } label: {
+                                        Label("Modifier", systemImage: "pencil")
+                                    }
+                                    Button {
+                                        copy(message.text)
+                                    } label: {
+                                        Label("Copier", systemImage: "doc.on.doc")
+                                    }
+                                }
                         }
                     }
                     if let name = message.fileName {
@@ -524,20 +623,30 @@ struct ChatView: View {
                 if message.role == .assistant { Spacer(minLength: 40) }
             }
 
-            actionBar(message)
+            // Barre d'action sous chaque message (boutons réduits)
+            if !isEditingMessage {
+                actionBar(message)
+            }
         }
+        // Context menu du message : pas de partager, pas de régénérer pour l'utilisateur
         .contextMenu {
-            Button {
-                copy(message.text)
-            } label: {
-                Label("Copier", systemImage: "doc.on.doc")
-            }
-            Button {
-                sharePayload = SharePayload(items: [message.text])
-            } label: {
-                Label("Partager", systemImage: "square.and.arrow.up")
-            }
-            if message.role == .assistant {
+            if message.role == .user {
+                Button {
+                    startEditing(message)
+                } label: {
+                    Label("Modifier", systemImage: "pencil")
+                }
+                Button {
+                    copy(message.text)
+                } label: {
+                    Label("Copier", systemImage: "doc.on.doc")
+                }
+            } else {
+                Button {
+                    copy(message.text)
+                } label: {
+                    Label("Copier", systemImage: "doc.on.doc")
+                }
                 Button {
                     Haptics.play(.navigation)
                     Speaker.speak(message.text)
@@ -549,8 +658,15 @@ struct ChatView: View {
                 } label: {
                     Label("Régénérer", systemImage: "arrow.clockwise")
                 }
+                .disabled(session.busy)
             }
         }
+    }
+
+    private func startEditing(_ message: DisplayMessage) {
+        editingMessageId = message.id
+        editText = message.text
+        inputFocused = true
     }
 
     private func actionBar(_ message: DisplayMessage) -> some View {
@@ -559,11 +675,7 @@ struct ChatView: View {
                 copy(message.text)
             } label: {
                 Image(systemName: "doc.on.doc")
-            }
-            Button {
-                sharePayload = SharePayload(items: [message.text])
-            } label: {
-                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 12))
             }
             if message.role == .assistant {
                 Button {
@@ -571,16 +683,17 @@ struct ChatView: View {
                     Speaker.speak(message.text)
                 } label: {
                     Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 12))
                 }
                 Button {
                     Task { await session.regenerate() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12))
                 }
                 .disabled(session.busy)
             }
         }
-        .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
     }
@@ -597,27 +710,86 @@ private struct BottomOffsetKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// Trois points animés « l'IA écrit… ».
-struct TypingDots: View {
-    @State private var animating = false
+/// Animation "Syntax" style : une barre qui se remplit et se vide, rappelant
+/// une syntaxe de code qui s'anime.
+struct SyntaxAnimation: View {
+    @State private var phase = 0
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { index in
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 6, height: 6)
-                    .scaleEffect(animating ? 1.0 : 0.45)
-                    .opacity(animating ? 1.0 : 0.45)
+        HStack(spacing: 4) {
+            ForEach(0..<5) { i in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Theme.gradient)
+                    .frame(width: 4, height: CGFloat(6 + (phase == i ? 6 : 0)))
                     .animation(
-                        .easeInOut(duration: 0.55)
-                            .repeatForever(autoreverses: true)
-                            .delay(Double(index) * 0.16),
-                        value: animating
+                        .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
+                        .delay(Double(i) * 0.1),
+                        value: phase
                     )
             }
         }
-        .onAppear { animating = true }
+        .onAppear { phase = 4 }
+    }
+}
+
+/// Ligne d'activité pliable avec flèche > ou v.
+struct ActivityLineView: View {
+    let label: String
+    @State private var expanded = false
+
+    var body: some View {
+        Button {
+            withAnimation { expanded.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                Text(label)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if expanded {
+            VStack(alignment: .leading, spacing: 2) {
+                // Sous-lignes (ex: site consulté avec logo)
+                ForEach(0..<2) { i in
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        Text("Élément \(i + 1) lié à \(label)")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.leading, 24)
+                }
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+}
+
+/// Affiche un bouton "Afficher les fichiers joints" dans la conversation.
+struct AttachmentsButton: View {
+    let conversationID: String
+    @ObservedObject private var store: ConversationStore
+
+    init(conversationID: String, store: ConversationStore) {
+        self.conversationID = conversationID
+        self.store = store
+    }
+
+    var body: some View {
+        Button {
+            // Afficher la liste des fichiers joints
+        } label: {
+            Label("Fichiers joints", systemImage: "paperclip")
+                .font(.caption)
+        }
     }
 }
 

@@ -134,6 +134,47 @@ struct SyntaxServerClient {
     func eventsRequest() throws -> URLRequest {
         try request(path: "/api/events", method: "GET")
     }
+
+    /// Crée une génération côté serveur.
+    func createGeneration(requestId: String, conversationId: String, messages: [APIMessage]) async throws -> Generation {
+        var req = try request(path: "/api/generations", method: "POST")
+        let body = GenerationCreateRequest(requestId: requestId, conversationId: conversationId, messages: messages)
+        req.httpBody = try SyntaxJSON.encoder.encode(body)
+        let data = try await send(req)
+        guard let decoded = try? SyntaxJSON.decoder.decode(Generation.self, from: data) else { throw SyntaxServerError.decoding }
+        return decoded
+    }
+
+    /// Liste des générations d'une conversation.
+    func generations(conversationId: String) async throws -> [Generation] {
+        var req = try request(path: "/api/generations?conversation=\(conversationId)", method: "GET")
+        let data = try await send(req)
+        guard let decoded = try? SyntaxJSON.decoder.decode(GenerationList.self, from: data) else { throw SyntaxServerError.decoding }
+        return decoded.list
+    }
+
+    /// Récupère une génération par son id.
+    func generation(id: String) async throws -> Generation? {
+        var req = try request(path: "/api/generations/\(id)", method: "GET")
+        let data = try await send(req)
+        return try? SyntaxJSON.decoder.decode(Generation.self, from: data)
+    }
+
+    /// Annule une génération.
+    func cancelGeneration(id: String) async throws -> Bool {
+        var req = try request(path: "/api/generations/\(id)/cancel", method: "POST")
+        let data = try await send(req)
+        return (try? JSONSerialization.jsonObject(with: data)) != nil
+    }
+
+    /// Pousse les projets vers le serveur (mock local, Firebase plus tard).
+    func pushProjects(_ projects: [Project]) async throws -> [Project] {
+        var req = try request(path: "/api/projects", method: "PUT")
+        req.httpBody = try SyntaxJSON.encoder.encode(ProjectsEnvelope(projects: projects))
+        let data = try await send(req)
+        guard let decoded = try? SyntaxJSON.decoder.decode(ProjectsEnvelope.self, from: data) else { throw SyntaxServerError.decoding }
+        return decoded.projects
+    }
 }
 
 private struct QuotaEnvelope: Decodable { let quota: Quota }
@@ -141,3 +182,22 @@ private struct ErrorEnvelope: Decodable { let error: String }
 private struct ConversationsEnvelope: Codable { var conversations: [Conversation] }
 private struct TitleRequest: Encodable { let messages: [APIMessage] }
 private struct TitleResponse: Decodable { let title: String }
+
+// Générations
+private struct Generation: Codable {
+    let id: String
+    let status: String
+    let text: String?
+    let error: String?
+    let createdAt: String?
+    let quota: Quota?
+}
+private struct GenerationList: Codable { let list: [Generation] }
+private struct GenerationCreateRequest: Encodable {
+    let requestId: String
+    let conversationId: String
+    let messages: [APIMessage]
+}
+
+// Projets
+private struct ProjectsEnvelope: Codable { var projects: [Project] }

@@ -20,6 +20,9 @@ struct ConversationListView: View {
     @State private var isEditing = false
     @State private var selection: Set<String> = []
     @State private var showDeleteSelected = false
+    @State private var showMoveToProject = false
+    @State private var moveTargetProject: String? = nil
+    @State private var searchActive = false   // force l'affichage de la barre de recherche
 
     private let suggestions = [
         "Explique-moi les bases de l'astronomie",
@@ -65,11 +68,25 @@ struct ConversationListView: View {
         return result
     }
 
+    // Temps écoulé depuis la dernière interaction, format "il y a X minutes"
+    private func timeSince(_ conversation: Conversation) -> String {
+        let interval = Date().timeIntervalSince(conversation.lastInteractionAt)
+        let minutes = Int(interval / 60)
+        if minutes < 1 { return "Il y a moins d'une minute" }
+        if minutes == 1 { return "Il y a 1 minute" }
+        if minutes < 60 { return "Il y a \(minutes) minutes" }
+        let hours = minutes / 60
+        if hours == 1 { return "Il y a 1 heure" }
+        if hours < 24 { return "Il y a \(hours) heures" }
+        let days = hours / 24
+        return "Il y a \(days) jour\(days > 1 ? "s" : "")"
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if filtered.isEmpty {
-                    ScrollView { emptyState }
+                if store.visible.isEmpty {
+                    emptyState
                 } else {
                     List(selection: isEditing ? $selection : .constant(Set<String>())) {
                         ForEach(sections) { section in
@@ -87,14 +104,33 @@ struct ConversationListView: View {
                     }
                     .listStyle(.plain)
                     .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+                    // Barre de recherche visible par défaut quand il y a des conversations
+                    .searchable(text: $searchText, prompt: t("list.search"))
+                    .onAppear {
+                        // Force l'affichage du champ de recherche sans avoir à faire glisser
+                        searchActive = true
+                    }
                 }
             }
-            .searchable(text: $searchText, prompt: t("list.search"))
+            // Barre du bas : cachée en mode modification, sinon bouton + Nouveau ou Supprimer sélection
             .safeAreaInset(edge: .bottom) {
                 if !isEditing {
                     newConversationButton
                 } else if !selection.isEmpty {
-                    deleteSelectedButton
+                    HStack(spacing: 12) {
+                        if moveTargetProject != nil || !store.projects.isEmpty {
+                            Button {
+                                showMoveToProject = true
+                            } label: {
+                                Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+                            }
+                            .buttonStyle(GradientCapsuleButtonStyle())
+                        }
+                        deleteSelectedButton
+                    }
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+                    .background(.ultraThinMaterial)
                 }
             }
             .navigationTitle(t("list.title"))
@@ -153,7 +189,7 @@ struct ConversationListView: View {
                     }
                     deleteID = nil
                 }
-                Button(t("common.cancel"), role: .cancel) { deleteID = nil }
+                Button(t("common.cancel"), role: .cancel) {}
             }
             .confirmationDialog(t("list.delete.selected"), isPresented: $showDeleteSelected, titleVisibility: .visible) {
                 Button(t("common.delete"), role: .destructive) {
@@ -165,9 +201,23 @@ struct ConversationListView: View {
                 }
                 Button(t("common.cancel"), role: .cancel) {}
             }
+            .confirmationDialog("Déplacer vers un projet", isPresented: $showMoveToProject, titleVisibility: .visible) {
+                ForEach(store.projects) { project in
+                    Button(project.name) {
+                        store.addConversations(Array(selection), to: project.id)
+                        selection.removeAll()
+                        isEditing = false
+                        showMoveToProject = false
+                    }
+                }
+                Button(t("common.cancel"), role: .cancel) {}
+            }
         }
     }
 
+    // MARK: - États
+
+    /// État vide : affiché quand il n'y a aucune conversation (pas dans la liste).
     private var emptyState: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 40)
@@ -175,56 +225,36 @@ struct ConversationListView: View {
                 Circle()
                     .fill(Theme.accent.opacity(0.18))
                     .frame(width: 86, height: 86)
-                Image(systemName: searchText.isEmpty ? "bubble.left.and.bubble.right.fill" : "magnifyingglass")
+                Image(systemName: "bubble.left.and.bubble.right.fill")
                     .font(.system(size: 34))
                     .foregroundStyle(Theme.gradient)
             }
             VStack(spacing: 6) {
-                Text(searchText.isEmpty ? "Commence une conversation" : "Aucun résultat")
+                Text("Aucune conversation")
                     .font(.title3.weight(.semibold))
-                Text(searchText.isEmpty
-                     ? "Choisis une suggestion ou écris ton propre message."
-                     : "Aucune conversation ne contient « \(searchText) ».")
+                Text("Appuyez sur + pour commencer une nouvelle conversation.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if searchText.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(suggestions, id: \.self) { suggestion in
-                        Button {
-                            start(suggestion)
-                        } label: {
-                            Text(suggestion)
-                                .font(.footnote)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.07)))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.1), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.top, 4)
+            Button {
+                openNewConversation()
+            } label: {
+                Label("Nouvelle conversation", systemImage: "plus")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .background(Theme.gradient)
+                    .clipShape(Capsule())
             }
+            .padding(.top, 16)
             Spacer(minLength: 20)
         }
         .padding(.horizontal, 20)
-        .listRowSeparator(.hidden)
     }
 
-    private func start(_ suggestion: String) {
-        let id = store.create(title: String(suggestion.prefix(40)))
-        path.append(ChatRoute(id: id, prompt: suggestion))
-        Haptics.play(.navigation)
-    }
-
-    private func openNewConversation() {
-        guard !isEditing else { return }
-        withAnimation { path = [ChatRoute(id: store.create())] }
-        Haptics.play(.navigation)
-    }
+    // MARK: - Ligne de conversation
 
     private func row(_ conversation: Conversation) -> some View {
         NavigationLink(value: ChatRoute(id: conversation.id)) {
@@ -236,9 +266,13 @@ struct ConversationListView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.orange)
                         }
-                        Text(conversation.title)
-                            .font(.headline)
-                            .lineLimit(1)
+                        HighlightedText(
+                            text: conversation.title,
+                            query: searchText,
+                            highlightColor: Theme.accent
+                        )
+                        .font(.headline)
+                        .lineLimit(1)
                     }
                     if let preview = previewText(conversation) {
                         Text(preview)
@@ -246,7 +280,7 @@ struct ConversationListView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    Text(conversation.updatedAt, style: .relative)
+                    Text(timeSince(conversation))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
@@ -266,12 +300,6 @@ struct ConversationListView: View {
                 renameID = conversation.id
             } label: {
                 Label(t("common.rename"), systemImage: "pencil")
-            }
-            Button {
-                UIPasteboard.general.string = ConversationExporter.text(conversation)
-                ToastCenter.shared.show(.success, "Conversation copiée")
-            } label: {
-                Label("Copier la conversation", systemImage: "doc.on.doc")
             }
             Button(role: .destructive) {
                 deleteID = conversation.id
@@ -308,6 +336,8 @@ struct ConversationListView: View {
         return nil
     }
 
+    // MARK: - Boutons bas (style sans fond gris)
+
     private var newConversationButton: some View {
         Button {
             openNewConversation()
@@ -317,7 +347,7 @@ struct ConversationListView: View {
         .buttonStyle(GradientCapsuleButtonStyle())
         .padding(.horizontal)
         .padding(.bottom, 6)
-        .background(.ultraThinMaterial)
+        // Pas de .background(.ultraThinMaterial) : le dégradé suffit, pas de fond gris
     }
 
     private var deleteSelectedButton: some View {
@@ -326,11 +356,23 @@ struct ConversationListView: View {
         } label: {
             Label("\(t("list.delete.selected")) (\(selection.count))", systemImage: "trash")
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(GradientCapsuleButtonStyle())
         .tint(.red)
         .padding(.horizontal)
         .padding(.bottom, 6)
-        .background(.ultraThinMaterial)
+        // Pas de .background(.ultraThinMaterial)
+    }
+
+    private func start(_ suggestion: String) {
+        let id = store.create(title: String(suggestion.prefix(40)))
+        path.append(ChatRoute(id: id, prompt: suggestion))
+        Haptics.play(.navigation)
+    }
+
+    private func openNewConversation() {
+        guard !isEditing else { return }
+        withAnimation { path = [ChatRoute(id: store.create())] }
+        Haptics.play(.navigation)
     }
 
     private static func groupTitle(for date: Date) -> String {
@@ -343,5 +385,37 @@ struct ConversationListView: View {
         if days < 7 { return "7 derniers jours" }
         if days < 30 { return "30 derniers jours" }
         return "Plus ancien"
+    }
+}
+
+/// Met en surbrillance les lettres de `query` présentes dans `text`.
+struct HighlightedText: View {
+    let text: String
+    let query: String
+    let highlightColor: Color
+
+    var body: some View {
+        let queryClean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !queryClean.isEmpty else {
+            Text(text)
+            return
+        }
+        var attributed = AttributedString(text)
+        let rangeStart = text.startIndex
+        var searchRange: Range<String.Index> = rangeStart..<text.endIndex
+        while let found = text.range(
+            of: queryClean,
+            options: .caseInsensitive,
+            range: searchRange,
+            locale: nil
+        ) {
+            let nsRange = NSRange(found, in: text)
+            if let attrRange = Range(nsRange, in: attributed) {
+                attributed[attrRange].foregroundColor = highlightColor
+                attributed[attrRange].font = .headline.weight(.semibold)
+            }
+            searchRange = found.upperBound..<text.endIndex
+        }
+        Text(attributed)
     }
 }

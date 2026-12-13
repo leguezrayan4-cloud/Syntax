@@ -5,11 +5,16 @@ struct SyntaxApp: App {
     @StateObject private var store: ConversationStore
     @State private var tabBarHidden = false
     @State private var selectedTab = 0
-    @AppStorage("darkAppearance") private var darkAppearance = true
+    @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
     @AppStorage(AppSettings.textSizeKey) private var textSizeOption = TextSizeOption.system.rawValue
+    @AppStorage(AppSettings.bottomBarHiddenKey) private var bottomBarHidden = false
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var lock = AppLock.shared
     private let sync: SyncService
+
+    var appearance: AppearanceMode {
+        AppearanceMode(rawValue: appearanceRaw) ?? .system
+    }
 
     init() {
         Notifier.setup()
@@ -31,7 +36,8 @@ struct SyntaxApp: App {
                         .tag(1)
                 }
                 .tint(.orange)
-                .toolbar(tabBarHidden ? .hidden : .visible, for: .tabBar)
+                // La barre du bas est cachée si l'option est activée ET qu'on est dans une conversation
+                .toolbar(tabBarHidden || bottomBarHidden ? .hidden : .visible, for: .tabBar)
                 .gesture(
                     DragGesture(minimumDistance: 40)
                         .onEnded { value in
@@ -49,12 +55,13 @@ struct SyntaxApp: App {
                         .zIndex(2)
                 }
             }
-            .preferredColorScheme(darkAppearance ? .dark : .light)
+            .preferredColorScheme(appearance.colorScheme)
             .dynamicTypeSize((TextSizeOption(rawValue: textSizeOption) ?? .system).range)
             .environmentObject(store)
             .onAppear {
                 Notifier.requestPermission()
                 sync.start()
+                // Face ID : verrouillage au prochain lancement (pas immédiat à l'activation)
                 lock.lockIfNeeded()
                 Connectivity.shared.start { online in
                     guard online else { return }
@@ -70,6 +77,8 @@ struct SyntaxApp: App {
                 case .background:
                     lock.lockIfNeeded()
                 case .active:
+                    // Déverrouillage : Face ID demandé à chaque lancement
+                    lock.lockIfNeeded()
                     Task { await OfflineQueue.shared.flush(store: store) }
                 default:
                     break
