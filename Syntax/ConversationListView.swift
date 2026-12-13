@@ -82,7 +82,13 @@ struct ConversationListView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            content
+            Group {
+                if store.visible.isEmpty {
+                    emptyState
+                } else {
+                    conversationList
+                }
+            }
         }
         .searchable(text: $searchText, prompt: t("list.search"))
         .navigationTitle(t("list.title"))
@@ -103,8 +109,42 @@ struct ConversationListView: View {
                 openNewConversation()
             }
         }
-        .toolbar { editToolbar }
-        .safeAreaInset(edge: .bottom) { bottomBar }
+        // Barre du bas : bouton + Nouveau ou actions de sélection
+        .safeAreaInset(edge: .bottom) {
+            Group {
+                if !isEditing {
+                    newConversationButton
+                } else if !selection.isEmpty {
+                    HStack(spacing: 12) {
+                        if !store.projects.isEmpty {
+                            Button {
+                                showMoveToProject = true
+                            } label: {
+                                Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+                            }
+                            .buttonStyle(GradientCapsuleButtonStyle())
+                        }
+                        deleteSelectedButton
+                    }
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+                    .background(.ultraThinMaterial)
+                } else {
+                    EmptyView()
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(isEditing ? t("list.done") : t("list.edit")) {
+                    withAnimation {
+                        isEditing.toggle()
+                        if !isEditing { selection.removeAll() }
+                    }
+                    Haptics.play(.navigation)
+                }
+            }
+        }
         .alert(t("common.rename"), isPresented: Binding(
             get: { renameID != nil },
             set: { if !$0 { renameID = nil } }
@@ -157,17 +197,7 @@ struct ConversationListView: View {
         }
     }
 
-    // MARK: - Sous-vues (type-checker friendly)
-
-    private var content: some View {
-        Group {
-            if store.visible.isEmpty {
-                emptyState
-            } else {
-                conversationList
-            }
-        }
-    }
+    // MARK: - Sous-vues
 
     private var conversationList: some View {
         List(selection: isEditing ? $selection : .constant(Set<String>())) {
@@ -186,51 +216,9 @@ struct ConversationListView: View {
         }
         .listStyle(.plain)
         .environment(\.editMode, .constant(isEditing ? .active : .inactive))
-        .onAppear {
-            // Force l'affichage du champ de recherche sans avoir à faire glisser
-        }
     }
 
-    private var bottomBar: any View {
-        Group {
-            if !isEditing {
-                newConversationButton
-            } else if !selection.isEmpty {
-                HStack(spacing: 12) {
-                    if !store.projects.isEmpty {
-                        Button {
-                            showMoveToProject = true
-                        } label: {
-                            Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
-                        }
-                        .buttonStyle(GradientCapsuleButtonStyle())
-                    }
-                    deleteSelectedButton
-                }
-                .padding(.horizontal)
-                .padding(.bottom, 8)
-                .background(.ultraThinMaterial)
-            } else {
-                EmptyView()
-            }
-        }
-    }
-
-    private var editToolbar: any View {
-        ToolbarItem(placement: .primaryAction) {
-            Button(isEditing ? t("list.done") : t("list.edit")) {
-                withAnimation {
-                    isEditing.toggle()
-                    if !isEditing { selection.removeAll() }
-                }
-                Haptics.play(.navigation)
-            }
-        }
-    }
-
-    // MARK: - États
-
-    /// État vide : affiché quand il n'y a aucune conversation (pas dans la liste).
+    /// État vide : affiché quand il n'y a aucune conversation.
     private var emptyState: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 40)
@@ -360,7 +348,6 @@ struct ConversationListView: View {
         .buttonStyle(GradientCapsuleButtonStyle())
         .padding(.horizontal)
         .padding(.bottom, 6)
-        // Pas de .background(.ultraThinMaterial) : le dégradé suffit, pas de fond gris
     }
 
     private var deleteSelectedButton: some View {
@@ -373,7 +360,6 @@ struct ConversationListView: View {
         .tint(.red)
         .padding(.horizontal)
         .padding(.bottom, 6)
-        // Pas de .background(.ultraThinMaterial)
     }
 
     private func start(_ suggestion: String) {
