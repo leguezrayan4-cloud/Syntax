@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// Chargement réel au lancement : chaque ligne correspond à une étape effectivement
-/// terminée (lecture locale, serveur joignable, synchronisation, projets).
+/// Chargement réel au lancement. Les étapes (lecture locale, serveur, synchronisation,
+/// projets) s'exécutent bien, mais elles restent invisibles : l'utilisateur ne voit
+/// que l'animation « Syntax... » façon terminal.
 @MainActor
 final class BootLoader: ObservableObject {
-    @Published private(set) var lines: [String] = []
-    @Published private(set) var progress: Double = 0
     @Published private(set) var isLoading = true
 
     /// Petite boîte partagée pour savoir si la synchronisation est terminée.
@@ -13,13 +12,13 @@ final class BootLoader: ObservableObject {
         var done = false
     }
 
+    /// Durée minimale d'affichage : le temps que « Syntax... » s'écrive en entier.
+    private static let minimumDisplay: TimeInterval = 2.2
+
     func run(store: ConversationStore) async {
-        await add("Conversations locales : \(store.visible.count)", progress: 0.2)
+        let started = Date()
 
-        let reachable = await Self.serverReachable()
-        await add(reachable ? "Serveur joignable" : "Serveur injoignable : mode hors ligne", progress: 0.4)
-
-        if reachable {
+        if await Self.serverReachable() {
             let flag = Flag()
             Task {
                 await store.pull()
@@ -29,25 +28,13 @@ final class BootLoader: ObservableObject {
             while !flag.done && Date() < deadline {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            if flag.done {
-                await add("Conversations synchronisées : \(store.visible.count)", progress: 0.7)
-                await add("Projets synchronisés : \(store.projects.count)", progress: 0.85)
-            } else {
-                await add("Synchronisation lente : l'app continue en local", progress: 0.85)
-            }
         }
 
-        await add("Prêt", progress: 1)
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        let remaining = Self.minimumDisplay - Date().timeIntervalSince(started)
+        if remaining > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
         isLoading = false
-    }
-
-    private func add(_ line: String, progress value: Double) async {
-        lines.append(line)
-        withAnimation(.easeInOut(duration: 0.3)) {
-            progress = value
-        }
-        try? await Task.sleep(nanoseconds: 250_000_000)
     }
 
     private static func serverReachable() async -> Bool {
@@ -61,7 +48,7 @@ final class BootLoader: ObservableObject {
     }
 }
 
-/// Écran de chargement : « $ Syntax... » puis les étapes réelles, et une barre de progression.
+/// Écran de chargement : uniquement « $ Syntax... » façon terminal, sans étapes ni barre.
 struct LoadingScreenView: View {
     @ObservedObject var boot: BootLoader
 
@@ -71,33 +58,9 @@ struct LoadingScreenView: View {
                 .fill(Theme.backgroundGradient)
                 .ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 16) {
-                SyntaxTypingAnimation()
-
-                ForEach(Array(boot.lines.enumerated()), id: \.offset) { _, line in
-                    HStack(spacing: 8) {
-                        Text("✓")
-                            .foregroundStyle(Theme.accent)
-                        Text(line)
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.system(size: 13, design: .monospaced))
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
-                }
-
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.12))
-                        Capsule()
-                            .fill(Theme.gradient)
-                            .frame(width: geo.size.width * boot.progress)
-                    }
-                }
-                .frame(height: 8)
-                .padding(.top, 12)
-            }
-            .padding(32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            SyntaxTypingAnimation(size: 20)
+                .padding(32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
     }
 }

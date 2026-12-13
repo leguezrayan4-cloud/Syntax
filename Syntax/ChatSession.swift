@@ -396,7 +396,10 @@ final class ChatSession: ObservableObject {
     /// le détail (`step`) devient une sous-ligne de l'étape en cours.
     private func recordActivity(label: String?, detail: String?) {
         guard let label, !label.isEmpty, !Self.isHidden(label) else { return }
-        activity = label
+        // « … terminé » n'est pas une activité en cours : on garde la précédente à l'écran.
+        if !label.lowercased().hasSuffix("terminé") {
+            activity = label
+        }
 
         if activities.last?.label != label {
             activities.append(ActivityLine(label: label))

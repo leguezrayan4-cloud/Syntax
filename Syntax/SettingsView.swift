@@ -262,7 +262,6 @@ private struct AccessibilitySettingsView: View {
     @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
     @AppStorage(AppSettings.textSizeKey) private var textSize = TextSizeOption.system.rawValue
     @AppStorage(AppSettings.faceIDKey) private var faceIDEnabled = false
-    @AppStorage(InputSize.key) private var inputSizeLevel = 1
     @AppStorage(ToastCenter.enabledKey) private var toastsEnabled = true
     @AppStorage(ToastCenter.durationKey) private var toastDuration: Double = 3
 
@@ -284,12 +283,6 @@ private struct AccessibilitySettingsView: View {
 
                 Toggle("Afficher les messages temporaires", isOn: $toastsEnabled)
                 Stepper("Durée des messages : \(Int(toastDuration)) s", value: $toastDuration, in: 1...10)
-
-                Picker("Taille des boutons de saisie", selection: $inputSizeLevel) {
-                    Text("Petite").tag(0)
-                    Text("Normale").tag(1)
-                    Text("Grande").tag(2)
-                }
             } header: {
                 Text(t("settings.accessibility"))
             } footer: {

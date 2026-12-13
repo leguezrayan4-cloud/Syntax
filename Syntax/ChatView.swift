@@ -806,9 +806,9 @@ struct ChatView: View {
     /// Bulle d'activité et de réponse en cours de génération.
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SyntaxTypingAnimation()
+            SyntaxTypingAnimation(activity: session.activity)
             if !session.activities.isEmpty {
-                activitySection(session.activities)
+                activitySection(session.activities, live: true)
             }
             if !session.draft.isEmpty {
                 MarkdownView(text: session.draft)
@@ -820,10 +820,10 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func activitySection(_ lines: [ActivityLine]) -> some View {
+    private func activitySection(_ lines: [ActivityLine], live: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(lines) { line in
-                ActivityLineView(line: line)
+                ActivityLineView(line: line, isLive: live && line.id == lines.last?.id)
             }
         }
         .padding(.leading, 2)
@@ -1033,10 +1033,15 @@ struct SyntaxAnimation: View {
     }
 }
 
-/// Ligne d'activité pliable ; ses sous-lignes apparaissent au dépliage.
+/// Ligne d'activité pliable ; ses sous-lignes apparaissent au dépliage, dans une
+/// zone qui défile (elle suit automatiquement la dernière sous-ligne reçue).
 struct ActivityLineView: View {
     let line: ActivityLine
+    /// Ligne en cours de génération : dépliée automatiquement.
+    var isLive: Bool = false
     @State private var expanded = false
+
+    private static let maxScrollHeight: CGFloat = 96
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1050,26 +1055,61 @@ struct ActivityLineView: View {
                     Text(line.label)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    if line.subLines.count > 1 {
+                        Text("\(line.subLines.count)")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if expanded {
-                ForEach(line.subLines) { sub in
-                    HStack(spacing: 6) {
-                        Image(systemName: sub.icon ?? "globe")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                        Text(sub.label)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
+            if expanded && !line.subLines.isEmpty {
+                subLinesList
+                    .transition(.opacity)
+            }
+        }
+        .onAppear { if isLive { expanded = true } }
+        .onChange(of: isLive) { live in
+            // Quand la ligne n'est plus la ligne en cours, elle se replie.
+            if !live { withAnimation(.easeInOut(duration: 0.2)) { expanded = false } }
+            else { withAnimation(.easeInOut(duration: 0.2)) { expanded = true } }
+        }
+    }
+
+    private var subLinesList: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(line.subLines) { sub in
+                        HStack(spacing: 6) {
+                            Image(systemName: sub.icon ?? "globe")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                            Text(sub.label)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                        .id(sub.id)
                     }
-                    .padding(.leading, 24)
                 }
-                .transition(.opacity)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: min(CGFloat(line.subLines.count) * 17, Self.maxScrollHeight))
+            .padding(.leading, 24)
+            .onChange(of: line.subLines.count) { _ in
+                guard let last = line.subLines.last else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
+            }
+            .onAppear {
+                if let last = line.subLines.last {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
             }
         }
     }
@@ -1088,31 +1128,72 @@ extension UIImage {
     }
 }
 
-/// Animation de réflexion, style terminal : « $ Syntax » s'écrit lettre par lettre,
-/// puis le curseur clignote pendant que l'IA travaille.
+/// Animation de réflexion, style terminal. « $ Syntax... » s'écrit lettre par lettre
+/// une seule fois ; ensuite, la ligne d'activité en cours prend la place
+/// (« Réflexion... », « Recherche web... »…) et change avec l'activité.
+/// Sans activité (écran de chargement), « Syntax... » reste affiché, curseur clignotant.
 struct SyntaxTypingAnimation: View {
-    private let word = Array("Syntax...")
+    var activity: String? = nil
+    var size: CGFloat = 13
+
+    private static let word = Array("Syntax...")
+    private static let syntaxCharDelay = 0.15
+    private static let syntaxHold = 0.5
+    private static let labelCharDelay = 0.04
+
+    @State private var appeared = Date()
+    @State private var labelStarted = Date()
+
+    /// « Réflexion… » -> « Réflexion... »
+    private var labelChars: [Character]? {
+        guard var text = activity?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        while text.hasSuffix("…") || text.hasSuffix(".") {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespaces)
+        }
+        return text.isEmpty ? nil : Array(text + "...")
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.05)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            let cycle = 4.2
-            let phase = time.truncatingRemainder(dividingBy: cycle)
-            let typed = min(word.count, Int(phase / 0.3))
-            let cursorVisible = Int(time * 2.5) % 2 == 0
+            let now = context.date
+            let syntaxEnd = Double(Self.word.count) * Self.syntaxCharDelay + Self.syntaxHold
+            let sinceStart = now.timeIntervalSince(appeared)
+            let cursorVisible = Int(now.timeIntervalSinceReferenceDate * 2.5) % 2 == 0
+
+            // « Syntax... » d'abord, une seule fois.
+            let shown: String = {
+                if sinceStart < syntaxEnd || labelChars == nil {
+                    let typed = min(Self.word.count, Int(sinceStart / Self.syntaxCharDelay))
+                    return String(Self.word.prefix(typed))
+                }
+                // Puis l'activité en cours, écrite lettre par lettre.
+                let chars = labelChars ?? []
+                let since = max(0, now.timeIntervalSince(max(labelStarted, appeared.addingTimeInterval(syntaxEnd))))
+                let typed = min(chars.count, Int(since / Self.labelCharDelay))
+                return String(chars.prefix(typed))
+            }()
 
             HStack(spacing: 0) {
                 Text("$ ")
                     .foregroundStyle(.secondary)
-                Text(String(word.prefix(typed)))
+                Text(shown)
                     .foregroundStyle(Theme.gradient)
                 Rectangle()
                     .fill(Theme.accent)
-                    .frame(width: 7, height: 13)
+                    .frame(width: size * 0.55, height: size)
                     .opacity(cursorVisible ? 1 : 0)
                     .padding(.leading, 2)
             }
-            .font(.system(size: 13, weight: .bold, design: .monospaced))
+            .font(.system(size: size, weight: .bold, design: .monospaced))
+        }
+        .onAppear {
+            appeared = Date()
+            labelStarted = Date()
+        }
+        .onChange(of: activity) { _ in
+            labelStarted = Date()
         }
     }
 }

@@ -118,17 +118,9 @@ struct AIFontPickerView: View {
 
 // MARK: - Taille des boutons de saisie
 
+/// Taille fixe (grande) des boutons de saisie : ce n'est plus un réglage.
 enum InputSize {
-    static let key = "inputSizeLevel"
-
-    /// 0 = petite, 1 = normale, 2 = grande.
-    static func scale() -> CGFloat {
-        switch UserDefaults.standard.integer(forKey: key) {
-        case 0: return 0.85
-        case 2: return 1.2
-        default: return 1
-        }
-    }
+    static func scale() -> CGFloat { 1.2 }
 }
 
 // MARK: - Présence à l'écran (notifications)
