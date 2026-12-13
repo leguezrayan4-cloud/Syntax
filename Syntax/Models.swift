@@ -241,6 +241,11 @@ struct Conversation: Identifiable, Codable, Equatable {
 /// personnalisées + historique récent, avec les photos en base64.
 enum PromptBuilder {
     static let maxHistory = 20
+    // Budget approximatif de tokens pour l'historique envoyé (hors prompt
+    // système), pour rester sous la fenêtre de contexte du serveur même si
+    // les 20 derniers messages sont longs (code, texte collé...). ~4 car. /
+    // token en moyenne pour du texte mixte FR/code : on reste prudent.
+    private static let approxHistoryCharBudget = 10_000
 
     static var systemPrompt: String {
         var prompt = """
@@ -286,7 +291,19 @@ enum PromptBuilder {
     }
 
     static func messages(from history: [DisplayMessage]) -> [APIMessage] {
-        let recent = history.suffix(maxHistory)
+        // On part des 20 derniers messages, mais on retire en plus les plus
+        // anciens si leur volume total dépasse le budget : ça évite qu'une
+        // conversation avec de longs messages dépasse la fenêtre de contexte
+        // du serveur et fasse tronquer le prompt système ou la question en
+        // cours par Ollama (symptôme : réponses qui partent hors sujet).
+        // La dernière question de l'utilisateur est toujours gardée, même
+        // seule, quitte à dépasser légèrement le budget.
+        var recent = Array(history.suffix(maxHistory))
+        var totalChars = recent.reduce(0) { $0 + $1.text.count }
+        while recent.count > 1 && totalChars > approxHistoryCharBudget {
+            totalChars -= recent.removeFirst().text.count
+        }
+
         var result: [APIMessage] = [APIMessage(role: "system", content: systemPrompt)]
         for message in recent {
             let images = message.images?.compactMap { $0.isEmpty ? nil : $0.base64EncodedString() }
