@@ -10,14 +10,19 @@ final class ChatSession: ObservableObject {
     @Published var busy = false
     @Published var errorText: String?
     @Published var quota: Quota?
-    @Published var draft = ""              // texte reçu pendant la génération
-    @Published var activity: String?       // dernière étape signalée par le serveur
-    @Published var activities: [String] = []   // lignes d'activité persistantes
-    @Published var recoveredText: String?
+    /// Texte affiché pendant la génération (libéré progressivement, cf. releaseText).
+    @Published var draft = ""
+    @Published var activity: String?
+    /// Lignes d'activité de la génération en cours (pliables, avec sous-lignes).
+    @Published var activities: [ActivityLine] = []
+    /// Message assistant en cours de régénération : masqué jusqu'à la nouvelle réponse.
+    @Published var replacingMessageId: UUID?
 
     private let conversationID: String
     private let store: ConversationStore
     private var currentID: String?
+    private var pendingText = ""
+    private var pump: Task<Void, Never>?
 
     private static let terminalStatuses: Set<String> = ["done", "cancelled", "failed", "interrupted"]
     private static let activeStatuses: Set<String> = ["queued", "running"]
@@ -48,48 +53,55 @@ final class ChatSession: ObservableObject {
     /// Envoie un message : enregistrement local immédiat, puis création d'une
     /// génération côté serveur. En cas de coupure réseau, la requête complète
     /// est mise en file d'attente et rejouée automatiquement plus tard.
-    func send(_ text: String, images: [Data] = [], fileName: String? = nil) async {
+    func send(_ text: String, images: [Data] = [], files: [AttachedFile] = []) async {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!clean.isEmpty || !images.isEmpty), !busy else { return }
+        guard (!clean.isEmpty || !images.isEmpty || !files.isEmpty), !busy else { return }
+
+        // Sans texte, on garde une trace lisible du fichier pour l'IA.
+        let storedText = (clean.isEmpty && !files.isEmpty)
+            ? files.map { "Fichier joint : \($0.name)" }.joined(separator: "\n")
+            : clean
 
         store.append(
             DisplayMessage(
                 role: .user,
-                text: clean,
+                text: storedText,
                 images: images.isEmpty ? nil : images,
-                fileName: fileName
+                files: files.isEmpty ? nil : files
             ),
             to: conversationID
         )
-        recoveredText = nil
-        await dispatch()
+        replacingMessageId = nil
+        await dispatch(history: history())
     }
 
-    /// Régénère la dernière réponse de l'assistant : retire celle-ci, puis
-    /// renvoie la même demande. Cible toujours le dernier message assistant,
-    /// même si d'autres messages utilisateur ont été envoyés entre-temps.
-    func regenerate() async {
-        guard !busy, let conversation = store.conversation(conversationID) else { return }
-        if conversation.messages.last?.role == .assistant {
-            store.removeLastAssistant(from: conversationID)
-        }
-        guard store.conversation(conversationID)?.messages.last?.role == .user else { return }
-        recoveredText = nil
-        await dispatch()
+    /// Régénère une réponse précise : la réponse actuelle reste affichée jusqu'à
+    /// la nouvelle, puis est remplacée à sa place (les autres messages ne bougent pas).
+    func regenerate(messageId: UUID) async {
+        guard !busy, let conversation = store.conversation(conversationID),
+              let index = conversation.messages.firstIndex(where: { $0.id == messageId }),
+              conversation.messages[index].role == .assistant,
+              index > 0 else { return }
+        replacingMessageId = messageId
+        // Historique = tout ce qui précède la réponse ciblée.
+        await dispatch(history: Array(conversation.messages.prefix(index)))
     }
 
-    private func dispatch() async {
-        guard let conversation = store.conversation(conversationID) else { return }
+    private func history() -> [DisplayMessage] {
+        store.conversation(conversationID)?.messages ?? []
+    }
 
+    private func dispatch(history: [DisplayMessage]) async {
         busy = true
         errorText = nil
         draft = ""
+        pendingText = ""
         activity = nil
         activities = []
 
         let client = makeClient()
         let requestId = UUID().uuidString
-        let messages = PromptBuilder.messages(for: conversation)
+        let messages = PromptBuilder.messages(from: history)
 
         do {
             let created = try await client.createGeneration(
@@ -106,9 +118,11 @@ final class ChatSession: ObservableObject {
                 await follow(client, id: created.id)
             }
         } catch let error as SyntaxServerError {
+            let wasReplacing = replacingMessageId != nil
             busy = false
             currentID = nil
-            if case .network = error {
+            replacingMessageId = nil
+            if case .network = error, !wasReplacing {
                 OfflineQueue.shared.enqueue(
                     conversationId: conversationID,
                     requestId: requestId,
@@ -123,6 +137,7 @@ final class ChatSession: ObservableObject {
         } catch {
             busy = false
             currentID = nil
+            replacingMessageId = nil
             handle(.network(error))
         }
     }
@@ -142,6 +157,7 @@ final class ChatSession: ObservableObject {
             busy = true
             errorText = nil
             draft = ""
+            pendingText = ""
             activity = nil
             activities = []
             currentID = latest.id
@@ -162,21 +178,20 @@ final class ChatSession: ObservableObject {
         switch latest.status {
         case "done":
             if !latest.text.isEmpty {
-                store.append(DisplayMessage(role: .assistant, text: latest.text, at: Date()), to: conversationID)
+                saveAssistant(text: latest.text, activities: [])
                 Haptics.play(.success)
             }
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
         case "cancelled":
+            let line = ActivityLine(label: "Génération annulée")
+            saveAssistant(text: latest.text, activities: [line])
             if !latest.text.isEmpty {
-                store.append(DisplayMessage(role: .assistant, text: latest.text, at: Date()), to: conversationID)
                 ToastCenter.shared.show(.info, "Réponse partielle récupérée")
-            } else {
-                recordActivity("Génération annulée")
             }
         case "interrupted":
             errorText = "Le serveur a redémarré pendant la génération. La réponse partielle est conservée."
             if !latest.text.isEmpty {
-                store.append(DisplayMessage(role: .assistant, text: latest.text, at: Date()), to: conversationID)
+                saveAssistant(text: latest.text, activities: [])
             }
         case "failed":
             errorText = latest.error ?? "La génération a échoué."
@@ -202,10 +217,11 @@ final class ChatSession: ObservableObject {
     // Lit les événements depuis le curseur jusqu'à un statut final.
     private func follow(_ client: SyntaxServerClient, id: String) async {
         defer {
+            stopPump()
             busy = false
             currentID = nil
             activity = nil
-            // Les activités restent visibles : on ne les vide pas à la fin.
+            // Les activités restent visibles et sont sauvegardées avec la réponse.
         }
 
         var cursor = 0
@@ -216,9 +232,9 @@ final class ChatSession: ObservableObject {
                     cursor = max(cursor, event.seq)
                     switch event.type {
                     case "token":
-                        draft += event.data?.text ?? ""
+                        enqueueText(event.data?.text ?? "")
                     case "activity":
-                        recordActivity(event.data?.label)
+                        recordActivity(label: event.data?.label, step: event.data?.step)
                     default:
                         break
                     }
@@ -237,14 +253,61 @@ final class ChatSession: ObservableObject {
         }
     }
 
+    // MARK: - Cadence d'affichage du texte
+
+    /// Ajoute le texte reçu à la file d'attente : il est affiché progressivement.
+    private func enqueueText(_ text: String) {
+        guard !text.isEmpty else { return }
+        pendingText += text
+        if pump == nil {
+            pump = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                    guard let self else { return }
+                    self.releaseText()
+                }
+            }
+        }
+    }
+
+    /// Libère une partie de la file. La cadence varie avec le retard accumulé :
+    /// lent quand le texte arrive au compte-gouttes, plus rapide en cas de rafale.
+    private func releaseText() {
+        let backlog = pendingText.count
+        guard backlog > 0 else { return }
+        let step: Int
+        if backlog > 200 {
+            step = backlog / 8
+        } else if backlog > 40 {
+            step = 4
+        } else {
+            step = 2
+        }
+        let count = min(backlog, max(1, step))
+        draft += String(pendingText.prefix(count))
+        pendingText.removeFirst(count)
+    }
+
+    private func stopPump() {
+        pump?.cancel()
+        pump = nil
+    }
+
     // Enregistre la réponse finale, source de vérité : le texte du serveur.
     private func finish(_ client: SyntaxServerClient, id: String, status: String, fallbackText: String?) async {
+        stopPump()
+        if status == "cancelled" {
+            recordActivity(label: "Génération annulée", step: nil)
+        }
+
         let snapshot = try? await client.generation(id: id)
         let text = snapshot?.text ?? fallbackText ?? draft
+        let lines = activities
         draft = ""
+        pendingText = ""
 
-        if !text.isEmpty {
-            appendAssistantIfNeeded(text)
+        if !text.isEmpty || status == "cancelled" {
+            saveAssistant(text: text, activities: lines)
         }
 
         switch status {
@@ -254,7 +317,6 @@ final class ChatSession: ObservableObject {
             ToastCenter.shared.show(.success, "Réponse reçue")
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
         case "cancelled":
-            recordActivity("Génération annulée")
             ToastCenter.shared.show(.info, "Génération arrêtée")
         case "interrupted":
             errorText = "Le serveur a redémarré pendant la génération. La réponse partielle est conservée."
@@ -264,10 +326,25 @@ final class ChatSession: ObservableObject {
         }
     }
 
-    private func appendAssistantIfNeeded(_ text: String) {
+    /// Enregistre la réponse : remplace la réponse ciblée si c'est une régénération,
+    /// sinon ajoute un nouveau message.
+    private func saveAssistant(text: String, activities: [ActivityLine]) {
+        let lines: [ActivityLine]? = activities.isEmpty ? nil : activities
+
+        if let target = replacingMessageId {
+            replacingMessageId = nil
+            // Une régénération qui ne donne rien ne doit pas effacer l'ancienne réponse.
+            guard !text.isEmpty else { return }
+            store.replaceAssistant(target, in: conversationID, text: text, activities: lines)
+            return
+        }
+
         let last = store.conversation(conversationID)?.messages.last
-        if last?.role == .assistant, last?.text == text { return }
-        store.append(DisplayMessage(role: .assistant, text: text, at: Date()), to: conversationID)
+        if last?.role == .assistant, last?.text == text, lines == nil { return }
+
+        var message = DisplayMessage(role: .assistant, text: text, at: Date())
+        message.activities = lines
+        store.append(message, to: conversationID)
     }
 
     private func generateTitleIfNeeded(_ client: SyntaxServerClient) async {
@@ -280,15 +357,26 @@ final class ChatSession: ObservableObject {
         }
     }
 
-    private func recordActivity(_ label: String?) {
-        guard let label, !label.isEmpty else { return }
-        // Ne jamais afficher les lignes techniques côté serveur
-        guard !Self.hiddenActivityLabels.contains(label) else { return }
+    /// Ajoute une étape d'activité. Une étape identique à la précédente est ignorée ;
+    /// le détail (`step`) devient une sous-ligne de l'étape en cours.
+    private func recordActivity(label: String?, step: String?) {
+        guard let label, !label.isEmpty, !Self.isHidden(label) else { return }
         activity = label
-        if activities.last != label {
-            activities.append(label)
-            // On ne limite plus le nombre : les lignes restent visibles
+
+        if activities.last?.label != label {
+            activities.append(ActivityLine(label: label))
         }
+
+        if let step, !step.isEmpty, !Self.isHidden(step),
+           let last = activities.indices.last,
+           activities[last].subLines.last?.label != step {
+            activities[last].subLines.append(ActivitySubLine(label: step))
+        }
+    }
+
+    /// Masque les libellés techniques (ex : tout ce qui concerne Ollama).
+    private static func isHidden(_ label: String) -> Bool {
+        hiddenActivityLabels.contains(label) || label.lowercased().contains("ollama")
     }
 
     private func handle(_ error: SyntaxServerError) {

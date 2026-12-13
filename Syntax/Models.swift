@@ -148,14 +148,19 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
     var fileName: String? = nil
     var at: Date = Date()
     var edited: Bool = false
+    /// Vidéos et documents joints, stockés sur le disque (voir AttachmentStore).
+    var files: [AttachedFile]? = nil
+    /// Lignes d'activité de l'IA, conservées après la réponse.
+    var activities: [ActivityLine]? = nil
 
-    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited }
+    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited, files, activities }
 
-    init(role: Role, text: String, images: [Data]? = nil, fileName: String? = nil, at: Date = Date()) {
+    init(role: Role, text: String, images: [Data]? = nil, fileName: String? = nil, files: [AttachedFile]? = nil, at: Date = Date()) {
         self.role = role
         self.text = text
         self.images = images
         self.fileName = fileName
+        self.files = files
         self.at = at
     }
 
@@ -168,6 +173,8 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
         fileName = try? c.decode(String.self, forKey: .fileName)
         at = (try? c.decode(Date.self, forKey: .at)) ?? Date.distantPast
         edited = (try? c.decode(Bool.self, forKey: .edited)) ?? false
+        files = try? c.decode([AttachedFile].self, forKey: .files)
+        activities = try? c.decode([ActivityLine].self, forKey: .activities)
     }
 }
 
@@ -252,7 +259,11 @@ enum PromptBuilder {
     }
 
     static func messages(for conversation: Conversation) -> [APIMessage] {
-        let recent = conversation.messages.suffix(maxHistory)
+        messages(from: conversation.messages)
+    }
+
+    static func messages(from history: [DisplayMessage]) -> [APIMessage] {
+        let recent = history.suffix(maxHistory)
         var result: [APIMessage] = [APIMessage(role: "system", content: systemPrompt)]
         for message in recent {
             let images = message.images?.compactMap { $0.isEmpty ? nil : $0.base64EncodedString() }
@@ -319,8 +330,10 @@ struct Project: Identifiable, Codable, Equatable {
     var members: [String]
     var ownerId: String
     var createdAt: Date
+    /// Personnes bannies : elles ne peuvent plus être ajoutées au projet.
+    var banned: [String] = []
 
-    enum CodingKeys: String, CodingKey { case id, name, isShared, members, ownerId, createdAt }
+    enum CodingKeys: String, CodingKey { case id, name, isShared, members, ownerId, createdAt, banned }
 
     init(id: String = UUID().uuidString, name: String, isShared: Bool = false, members: [String] = [], ownerId: String = "local-user", createdAt: Date = Date()) {
         self.id = id
@@ -339,5 +352,6 @@ struct Project: Identifiable, Codable, Equatable {
         members = (try? c.decode([String].self, forKey: .members)) ?? []
         ownerId = (try? c.decode(String.self, forKey: .ownerId)) ?? "local-user"
         createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
+        banned = (try? c.decode([String].self, forKey: .banned)) ?? []
     }
 }

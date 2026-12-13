@@ -17,21 +17,27 @@ struct ChatView: View {
 
     @State private var input = ""
     @State private var pendingImages: [Data] = []
-    @State private var pendingFileName: String?
+    @State private var pendingFiles: [AttachedFile] = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showFileImporter = false
+    @State private var showAttachChoice = false
     @State private var showAttachments = false
+    @State private var viewing: AttachmentEntry?
     @State private var sharePayload: SharePayload?
-    @State private var showSettings = false
     @State private var showRename = false
     @State private var showDelete = false
+    @State private var showExportFormat = false
     @State private var newTitle = ""
-    @State private var isNearBottom = true
-    @State private var viewportHeight: CGFloat = 600
     @State private var didAutoSend = false
-    @State private var editingMessageId: UUID? = nil
+    @State private var editingMessageId: UUID?
     @State private var editText = ""
+
+    // Défilement : le bouton « retour en bas » et le suivi automatique.
+    @State private var viewportHeight: CGFloat = 0
+    @State private var showScrollDown = false
+    @State private var autoFollow = true
+    @State private var isDragging = false
 
     init(
         conversationID: String,
@@ -54,16 +60,44 @@ struct ChatView: View {
         conversation?.messages ?? []
     }
 
+    /// Messages affichés : la réponse en cours de régénération reste cachée jusqu'à la nouvelle.
+    private var visibleMessages: [DisplayMessage] {
+        messages.filter { $0.id != session.replacingMessageId }
+    }
+
     private var title: String {
         conversation?.title ?? "Conversation"
     }
 
     private var canSend: Bool {
-        (!input.trimmingCharacters(in: .whitespaces).isEmpty || !pendingImages.isEmpty) && !session.busy
+        let hasText = !input.trimmingCharacters(in: .whitespaces).isEmpty
+        return (hasText || !pendingImages.isEmpty || !pendingFiles.isEmpty) && !session.busy
     }
 
     private var isEditingMessage: Bool {
         editingMessageId != nil
+    }
+
+    /// Tous les fichiers joints de la conversation, pour la liste et la visionneuse.
+    private var attachmentEntries: [AttachmentEntry] {
+        var result: [AttachmentEntry] = []
+        for message in messages {
+            for (index, data) in (message.images ?? []).enumerated() {
+                if let image = UIImage(data: data) {
+                    result.append(AttachmentEntry(id: "\(message.id)-\(index)", name: "Photo", kind: .image(image)))
+                }
+            }
+            for file in message.files ?? [] {
+                result.append(entry(for: file))
+            }
+        }
+        return result
+    }
+
+    private func entry(for file: AttachedFile) -> AttachmentEntry {
+        let url = AttachmentStore.url(for: file)
+        let kind: AttachmentEntry.Kind = file.kind == .video ? .video(url) : .document(url)
+        return AttachmentEntry(id: file.id, name: file.name, kind: kind)
     }
 
     var body: some View {
@@ -72,87 +106,7 @@ struct ChatView: View {
                 if messages.isEmpty && !session.busy {
                     emptyChatState
                 } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(messages) { message in
-                                    bubble(message)
-                                        .id(message.id)
-                                }
-                                if session.busy {
-                                    liveBubble
-                                }
-                                if let error = session.errorText {
-                                    Text(error)
-                                        .font(.footnote)
-                                        .foregroundStyle(.orange)
-                                }
-                                Color.clear.frame(height: 1)
-                                    .id("bottom")
-                                    .background(GeometryReader { proxy in
-                                        Color.clear.preference(key: BottomOffsetKey.self, value: proxy.frame(in: .named("scroll")).minY)
-                                    })
-                            }
-                            .padding()
-                            .animation(.easeOut(duration: 0.2), value: messages.count)
-                        }
-                        .coordinateSpace(name: "scroll")
-                        .background(GeometryReader { geo in
-                            Color.clear
-                                .onAppear { viewportHeight = geo.size.height }
-                                .onChange(of: geo.size.height) { height in viewportHeight = height }
-                        })
-                        .onPreferenceChange(BottomOffsetKey.self) { minY in
-                            isNearBottom = minY < viewportHeight + 80
-                        }
-                        .overlay(alignment: .bottom) {
-                            if !isNearBottom {
-                                Button {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                        proxy.scrollTo("bottom", anchor: .bottom)
-                                    }
-                                    Haptics.play(.navigation)
-                                } label: {
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 16, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 36, height: 36)
-                                        .background(Circle().fill(Theme.accent))
-                                        .shadow(radius: 4)
-                                }
-                                .padding(.bottom, 14)
-                                .transition(.scale.combined(with: .opacity))
-                            }
-                        }
-                        .onChange(of: messages.count) { _ in
-                            if isNearBottom {
-                                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                            }
-                        }
-                        .onChange(of: session.draft) { _ in
-                            if isNearBottom {
-                                withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                            }
-                        }
-                        .onChange(of: session.activity) { _ in
-                            if isNearBottom {
-                                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                            }
-                        }
-                        .onAppear {
-                            proxy.scrollTo("bottom", anchor: .bottom)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 30)
-                            .onEnded { value in
-                                if value.translation.height > 60 {
-                                    inputFocused = false
-                                }
-                            }
-                    )
-                    .onTapGesture { inputFocused = false }
+                    conversationScroll
                 }
             }
             quotaBar
@@ -162,28 +116,15 @@ struct ChatView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .onAppear {
-            tabBarHidden = true
-            Task {
-                await session.resumeIfNeeded()
-                if let prompt = initialPrompt, !didAutoSend, !session.busy {
-                    didAutoSend = true
-                    await session.send(prompt)
-                }
-            }
-        }
-        .onDisappear {
-            tabBarHidden = false
-            speech.stop()
-            Speaker.stop()
-        }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active {
-                Task { await session.resumeIfNeeded() }
-            }
-        }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !attachmentEntries.isEmpty {
+                    Button {
+                        showAttachments = true
+                    } label: {
+                        Image(systemName: "paperclip")
+                    }
+                }
                 Menu {
                     Button {
                         newTitle = title
@@ -207,21 +148,43 @@ struct ChatView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showSettings) {
-            SettingsView(onClose: { showSettings = false })
-                .environmentObject(store)
+        .onAppear {
+            tabBarHidden = true
+            Task {
+                await session.resumeIfNeeded()
+                if let prompt = initialPrompt, !didAutoSend, !session.busy {
+                    didAutoSend = true
+                    await session.send(prompt)
+                }
+            }
+        }
+        .onDisappear {
+            tabBarHidden = false
+            speech.stop()
+            Speaker.stop()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                Task { await session.resumeIfNeeded() }
+            }
         }
         .sheet(item: $sharePayload) { payload in
             ShareSheet(items: payload.items)
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, matching: .images)
+        .sheet(isPresented: $showAttachments) {
+            AttachmentsSheet(entries: attachmentEntries)
+        }
+        .fullScreenCover(item: $viewing) { entry in
+            AttachmentViewer(entry: entry)
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]))
         .onChange(of: photoItems) { items in
             guard !items.isEmpty else { return }
-            Task { await loadImages(items) }
+            Task { await loadItems(items) }
         }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: [.plainText, .json, .commaSeparatedText, .html],
+            allowedContentTypes: [.item],
             allowsMultipleSelection: false
         ) { result in
             handleFileResult(result)
@@ -262,9 +225,129 @@ struct ChatView: View {
             }
             Button(t("common.cancel"), role: .cancel) {}
         }
+        .confirmationDialog("Fichier ou photo", isPresented: $showAttachChoice, titleVisibility: .visible) {
+            Button("Photos et vidéos") {
+                showPhotos = true
+            }
+            Button("Fichier") {
+                showFileImporter = true
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        }
     }
 
-    @State private var showExportFormat = false
+    // MARK: - Défilement
+
+    private var conversationScroll: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(visibleMessages) { message in
+                        bubble(message)
+                            .id(message.id)
+                    }
+                    if session.busy {
+                        liveBubble
+                    }
+                    if let error = session.errorText {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom")
+                        .background(GeometryReader { geo in
+                            Color.clear.preference(
+                                key: BottomOffsetKey.self,
+                                value: geo.frame(in: .named("scroll")).minY
+                            )
+                        })
+                }
+                .padding()
+            }
+            .coordinateSpace(name: "scroll")
+            .scrollDismissesKeyboard(.interactively)
+            .background(GeometryReader { geo in
+                Color.clear.onAppear { viewportHeight = geo.size.height }
+            })
+            .onPreferenceChange(BottomOffsetKey.self) { minY in
+                guard viewportHeight > 0 else { return }
+                let distance = minY - viewportHeight
+                // Hystérésis : le bouton apparaît nettement plus loin qu'il ne disparaît,
+                // pour éviter le clignotement pendant le défilement.
+                if distance < 40 {
+                    autoFollow = true
+                    showScrollDown = false
+                } else if distance > 160 {
+                    showScrollDown = true
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if showScrollDown {
+                    Button {
+                        autoFollow = true
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                        Haptics.play(.navigation)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Theme.accent))
+                            .shadow(radius: 4)
+                    }
+                    .padding(.bottom, 14)
+                    .opacity(isDragging ? 0 : 1)
+                    .allowsHitTesting(!isDragging)
+                    .transition(.opacity)
+                    .animation(.easeOut(duration: 0.15), value: showScrollDown)
+                }
+            }
+            .onChange(of: messages.count) { _ in
+                keepBottom(proxy, animated: true)
+            }
+            .onChange(of: session.draft) { _ in
+                keepBottom(proxy, animated: false)
+            }
+            .onChange(of: session.activities.count) { _ in
+                keepBottom(proxy, animated: true)
+            }
+            .onAppear {
+                autoFollow = true
+                showScrollDown = false
+                DispatchQueue.main.async {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    isDragging = true
+                    // Glisser vers le bas = remonter dans la conversation : on arrête de suivre.
+                    if value.translation.height > 0 {
+                        autoFollow = false
+                    }
+                }
+                .onEnded { _ in
+                    isDragging = false
+                }
+        )
+    }
+
+    private func keepBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard autoFollow else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        } else {
+            proxy.scrollTo("bottom", anchor: .bottom)
+        }
+    }
 
     private var emptyChatState: some View {
         VStack(spacing: 18) {
@@ -277,14 +360,9 @@ struct ChatView: View {
                     .font(.system(size: 34))
                     .foregroundStyle(Theme.gradient)
             }
-            VStack(spacing: 6) {
-                Text("Aucun message encore")
-                    .font(.title3.weight(.semibold))
-                Text("Écris ton premier message ci-dessous.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
+            Text("Commence une conversation…")
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
             Spacer(minLength: 20)
         }
         .padding(.horizontal, 20)
@@ -341,60 +419,13 @@ struct ChatView: View {
 
     private var inputBar: some View {
         VStack(spacing: 8) {
-            if !pendingImages.isEmpty || pendingFileName != nil {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(pendingImages.enumerated()), id: \.offset) { _, data in
-                            if let image = UIImage(data: data) {
-                                ZStack(alignment: .topTrailing) {
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 62, height: 62)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    Button {
-                                        pendingImages.removeAll { $0 == data }
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(.white, .black.opacity(0.6))
-                                    }
-                                    .padding(2)
-                                }
-                            }
-                        }
-                        if let name = pendingFileName {
-                            HStack(spacing: 6) {
-                                Image(systemName: "doc.fill")
-                                Text(name).lineLimit(1)
-                                Button {
-                                    pendingFileName = nil
-                                    input = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                }
-                            }
-                            .font(.caption)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color.white.opacity(0.1)))
-                        }
-                    }
-                }
-                .padding(.horizontal)
+            if !pendingImages.isEmpty || !pendingFiles.isEmpty {
+                pendingPreview
             }
 
             HStack(alignment: .bottom, spacing: 6) {
-                Menu {
-                    Button {
-                        showPhotos = true
-                    } label: {
-                        Label("Photos et vidéos", systemImage: "photo.on.rectangle.angled")
-                    }
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label("Fichier", systemImage: "doc")
-                    }
+                Button {
+                    showAttachChoice = true
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 15, weight: .semibold))
@@ -491,79 +522,141 @@ struct ChatView: View {
         }
     }
 
+    private var pendingPreview: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(pendingImages.enumerated()), id: \.offset) { index, data in
+                    if let image = UIImage(data: data) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 62, height: 62)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            Button {
+                                if pendingImages.indices.contains(index) {
+                                    pendingImages.remove(at: index)
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.white, .black.opacity(0.6))
+                            }
+                            .padding(2)
+                        }
+                    }
+                }
+                ForEach(pendingFiles) { file in
+                    HStack(spacing: 6) {
+                        Image(systemName: file.kind == .video ? "play.rectangle.fill" : "doc.fill")
+                        Text(file.name).lineLimit(1)
+                        Button {
+                            pendingFiles.removeAll { $0.id == file.id }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
     private func sendCurrent() {
         let text = input
         let images = pendingImages
-        let fileName = pendingFileName
+        let files = pendingFiles
         input = ""
         pendingImages = []
-        pendingFileName = nil
+        pendingFiles = []
         inputFocused = false
         speech.stop()
         speech.resetTranscript()
-        Task { await session.send(text, images: images, fileName: fileName) }
+        Task { await session.send(text, images: images, files: files) }
     }
 
-    private func loadImages(_ items: [PhotosPickerItem]) async {
-        let room = max(0, 4 - pendingImages.count)
+    /// Ajoute des photos, vidéos (photothèque) à la saisie, dans la limite de 4 éléments.
+    private func loadItems(_ items: [PhotosPickerItem]) async {
+        let room = max(0, 4 - pendingImages.count - pendingFiles.count)
         for item in items.prefix(room) {
-            if let data = try? await item.loadTransferable(type: Data.self),
-               let image = UIImage(data: data),
-               let jpeg = image.syntaxJPEG(maxDimension: 1400) {
+            let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+            if isVideo {
+                if let movie = try? await item.loadTransferable(type: PickedMovie.self),
+                   let saved = AttachmentStore.save(from: movie.url, name: "Vidéo", kind: .video) {
+                    await MainActor.run { pendingFiles.append(saved) }
+                    try? FileManager.default.removeItem(at: movie.url)
+                }
+            } else if let data = try? await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data),
+                      let jpeg = image.syntaxJPEG(maxDimension: 1400) {
                 await MainActor.run { pendingImages.append(jpeg) }
             }
         }
         await MainActor.run { photoItems = [] }
     }
 
+    /// Fichier choisi dans Fichiers : image, vidéo, ou document texte (son contenu
+    /// est alors joint au message pour que l'IA puisse le lire).
     private func handleFileResult(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                ToastCenter.shared.show(.error, "Fichier illisible.")
+        guard case .success(let urls) = result, let url = urls.first else {
+            ToastCenter.shared.show(.error, "Impossible d'ouvrir ce fichier.")
+            return
+        }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
+        let name = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+
+        if ["jpg", "jpeg", "png", "heic", "gif", "webp"].contains(ext),
+           let data = try? Data(contentsOf: url),
+           let image = UIImage(data: data),
+           let jpeg = image.syntaxJPEG(maxDimension: 1400) {
+            pendingImages.append(jpeg)
+            ToastCenter.shared.show(.success, "Photo ajoutée")
+            return
+        }
+
+        if ["mp4", "mov", "avi", "mkv", "m4v"].contains(ext) {
+            guard let saved = AttachmentStore.save(from: url, name: name, kind: .video) else {
+                ToastCenter.shared.show(.error, "Vidéo illisible.")
                 return
             }
-            let isVideo = ["mp4", "mov", "avi", "mkv"].contains(url.pathExtension.lowercased())
-            if isVideo {
-                pendingFileName = url.lastPathComponent
-                input = "Vidéo jointe : \(url.lastPathComponent)"
-            } else {
-                guard let text = String(data: data, encoding: .utf8) else {
-                    ToastCenter.shared.show(.error, "Fichier illisible (texte UTF-8 attendu).")
-                    return
-                }
-                let clipped = String(text.prefix(20_000))
-                pendingFileName = url.lastPathComponent
-                input = "Contenu du fichier \(url.lastPathComponent) :\n```\n\(clipped)\n```"
-            }
-            ToastCenter.shared.show(.success, "Fichier ajouté")
-        case .failure:
-            ToastCenter.shared.show(.error, "Impossible d'ouvrir ce fichier.")
+            pendingFiles.append(saved)
+            ToastCenter.shared.show(.success, "Vidéo ajoutée")
+            return
         }
+
+        guard let saved = AttachmentStore.save(from: url, name: name, kind: .document) else {
+            ToastCenter.shared.show(.error, "Fichier illisible.")
+            return
+        }
+        pendingFiles.append(saved)
+        if let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) {
+            let clipped = String(text.prefix(20_000))
+            input = "Contenu du fichier \(name) :\n```\n\(clipped)\n```"
+        }
+        ToastCenter.shared.show(.success, "Fichier ajouté")
     }
 
     // MARK: - Bulles
 
+    /// Bulle d'activité et de réponse en cours de génération.
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 SyntaxAnimation()
-                Text(session.activity ?? "L'IA écrit…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let activity = session.activity {
+                    Text(activity)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             if !session.activities.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(session.activities.enumerated()), id: \.offset) { index, activity in
-                        ActivityLineView(label: activity)
-                            .font(.caption2)
-                            .foregroundStyle(index == session.activities.count - 1 ? Color.orange : Color.secondary)
-                    }
-                }
-                .padding(.leading, 2)
+                activitySection(session.activities)
             }
             if !session.draft.isEmpty {
                 MarkdownView(text: session.draft)
@@ -574,51 +667,30 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func activitySection(_ lines: [ActivityLine]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines) { line in
+                ActivityLineView(line: line)
+            }
+        }
+        .padding(.leading, 2)
+    }
+
     private func bubble(_ message: DisplayMessage) -> some View {
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 3) {
             HStack(alignment: .top) {
                 if message.role == .user { Spacer(minLength: 40) }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    if let images = message.images, !images.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(Array(images.enumerated()), id: \.offset) { _, data in
-                                if let image = UIImage(data: data) {
-                                    Button {
-                                        sharePayload = SharePayload(items: [image])
-                                    } label: {
-                                        Image(uiImage: image)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: 130, height: 130)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    attachmentsRow(message)
                     if !message.text.isEmpty {
-                        if message.role == .assistant {
-                            MarkdownView(text: message.text)
-                                .textSelection(.enabled)
-                        } else {
-                            Text(message.text)
-                                .contextMenu {
-                                    Button {
-                                        startEditing(message)
-                                    } label: {
-                                        Label("Modifier", systemImage: "pencil")
-                                    }
-                                    Button {
-                                        copy(message.text)
-                                    } label: {
-                                        Label("Copier", systemImage: "doc.on.doc")
-                                    }
-                                }
-                        }
+                        textContent(message)
                     }
-                    if let name = message.fileName {
-                        Label(name, systemImage: "doc.fill")
+                    if let lines = message.activities, !lines.isEmpty {
+                        activitySection(lines)
+                    }
+                    if message.edited {
+                        Text("modifié")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -635,7 +707,7 @@ struct ChatView: View {
                 if message.role == .assistant { Spacer(minLength: 40) }
             }
 
-            if !isEditingMessage {
+            if !isEditingMessage && (!message.text.isEmpty || message.activities?.isEmpty == false) {
                 actionBar(message)
             }
         }
@@ -663,13 +735,64 @@ struct ChatView: View {
                 } label: {
                     Label("Lire à voix haute", systemImage: "speaker.wave.2")
                 }
-                Button {
-                    Task { await session.regenerate() }
-                } label: {
-                    Label("Régénérer", systemImage: "arrow.clockwise")
-                }
-                .disabled(session.busy)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func textContent(_ message: DisplayMessage) -> some View {
+        if message.role == .assistant {
+            MarkdownView(text: message.text)
+                .textSelection(.enabled)
+        } else {
+            Text(message.text)
+        }
+    }
+
+    /// Photos cliquables (ouvrent la visionneuse) et fichiers joints.
+    @ViewBuilder
+    private func attachmentsRow(_ message: DisplayMessage) -> some View {
+        let images = message.images ?? []
+        let files = message.files ?? []
+        if !images.isEmpty || !files.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if !images.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(images.enumerated()), id: \.offset) { index, data in
+                            if let image = UIImage(data: data) {
+                                Button {
+                                    viewing = AttachmentEntry(
+                                        id: "\(message.id)-\(index)",
+                                        name: "Photo",
+                                        kind: .image(image)
+                                    )
+                                } label: {
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 130, height: 130)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                ForEach(files) { file in
+                    Button {
+                        viewing = entry(for: file)
+                    } label: {
+                        Label(file.name, systemImage: file.kind == .video ? "play.rectangle.fill" : "doc.fill")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        if let name = message.fileName {
+            Label(name, systemImage: "doc.fill")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -681,22 +804,33 @@ struct ChatView: View {
 
     private func actionBar(_ message: DisplayMessage) -> some View {
         HStack(spacing: 14) {
-            Button {
-                copy(message.text)
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 12))
-            }
-            if message.role == .assistant {
+            if !message.text.isEmpty {
                 Button {
-                    Haptics.play(.navigation)
-                    Speaker.speak(message.text)
+                    copy(message.text)
                 } label: {
-                    Image(systemName: "speaker.wave.2")
+                    Image(systemName: "doc.on.doc")
                         .font(.system(size: 12))
                 }
+            }
+            if message.role == .user {
                 Button {
-                    Task { await session.regenerate() }
+                    startEditing(message)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 12))
+                }
+            } else {
+                if !message.text.isEmpty {
+                    Button {
+                        Haptics.play(.navigation)
+                        Speaker.speak(message.text)
+                    } label: {
+                        Image(systemName: "speaker.wave.2")
+                            .font(.system(size: 12))
+                    }
+                }
+                Button {
+                    Task { await session.regenerate(messageId: message.id) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12))
@@ -720,61 +854,59 @@ private struct BottomOffsetKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+/// Animation de génération : le mot « Syntax » qui pulse aux couleurs de l'app.
 struct SyntaxAnimation: View {
-    @State private var phase = 0
+    @State private var glow = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<5) { i in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Theme.gradient)
-                    .frame(width: 4, height: CGFloat(6 + (phase == i ? 6 : 0)))
-                    .animation(
-                        .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
-                        .delay(Double(i) * 0.1),
-                        value: phase
-                    )
-            }
-        }
-        .onAppear { phase = 4 }
+        Text("Syntax")
+            .font(.system(size: 13, weight: .bold, design: .rounded))
+            .foregroundStyle(Theme.gradient)
+            .opacity(glow ? 1 : 0.35)
+            .scaleEffect(glow ? 1.04 : 0.96)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: glow)
+            .onAppear { glow = true }
     }
 }
 
+/// Ligne d'activité pliable ; ses sous-lignes apparaissent au dépliage.
 struct ActivityLineView: View {
-    let label: String
+    let line: ActivityLine
     @State private var expanded = false
 
     var body: some View {
-        Button {
-            withAnimation { expanded.toggle() }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Theme.accent)
-                Text(label)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.accent)
+                    Text(line.label)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        if expanded {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(0..<2) { i in
+            .buttonStyle(.plain)
+
+            if expanded {
+                ForEach(line.subLines) { sub in
                     HStack(spacing: 6) {
-                        Image(systemName: "doc.fill")
+                        Image(systemName: sub.icon ?? "globe")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
-                        Text("Élément \(i + 1) lié à \(label)")
+                        Text(sub.label)
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
+                            .lineLimit(1)
                     }
                     .padding(.leading, 24)
                 }
+                .transition(.opacity)
             }
-            .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 }

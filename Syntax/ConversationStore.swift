@@ -140,6 +140,20 @@ final class ConversationStore: ObservableObject {
         Task { await push() }
     }
 
+    /// Remplace le texte d'une réponse existante (régénération ciblée) sans
+    /// toucher aux autres messages.
+    func replaceAssistant(_ messageId: UUID, in id: String, text: String, activities: [ActivityLine]?) {
+        guard let cIndex = conversations.firstIndex(where: { $0.id == id }),
+              let mIndex = conversations[cIndex].messages.firstIndex(where: { $0.id == messageId }),
+              conversations[cIndex].messages[mIndex].role == .assistant else { return }
+        conversations[cIndex].messages[mIndex].text = text
+        conversations[cIndex].messages[mIndex].activities = activities
+        conversations[cIndex].updatedAt = Date()
+        conversations[cIndex].lastInteractionAt = Date()
+        sortAndSave()
+        Task { await push() }
+    }
+
     /// Supprime une ou plusieurs conversations. Pose un tombstone localement
     /// (masqué immédiatement de l'UI via `visible`) et propage au serveur.
     /// Si une génération est en cours, on demande son arrêt côté serveur.
@@ -228,10 +242,21 @@ final class ConversationStore: ObservableObject {
         Task { await pushProjects() }
     }
 
+    func renameProject(_ id: String, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[index].name = clean
+        saveProjects()
+        Task { await pushProjects() }
+    }
+
     func addMember(_ userId: String, to projectId: String) {
-        guard let index = projects.firstIndex(where: { $0.id == projectId }),
-              !projects[index].members.contains(userId) else { return }
-        projects[index].members.append(userId)
+        let clean = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let index = projects.firstIndex(where: { $0.id == projectId }),
+              !projects[index].members.contains(clean),
+              !projects[index].banned.contains(clean) else { return }
+        projects[index].members.append(clean)
         saveProjects()
         Task { await pushProjects() }
     }
@@ -244,7 +269,11 @@ final class ConversationStore: ObservableObject {
     }
 
     func banMember(_ userId: String, from projectId: String) {
-        removeMember(userId, from: projectId)
+        guard let index = projects.firstIndex(where: { $0.id == projectId }) else { return }
+        projects[index].members.removeAll { $0 == userId }
+        if !projects[index].banned.contains(userId) { projects[index].banned.append(userId) }
+        saveProjects()
+        Task { await pushProjects() }
     }
 
     // MARK: - Synchronisation serveur
