@@ -191,7 +191,7 @@ struct ConversationListView: View {
         }
     }
 
-    private var bottomBar: some View {
+    private var bottomBar: any View {
         Group {
             if !isEditing {
                 newConversationButton
@@ -210,11 +210,13 @@ struct ConversationListView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 8)
                 .background(.ultraThinMaterial)
+            } else {
+                EmptyView()
             }
         }
     }
 
-    private var editToolbar: some View {
+    private var editToolbar: any View {
         ToolbarItem(placement: .primaryAction) {
             Button(isEditing ? t("list.done") : t("list.edit")) {
                 withAnimation {
