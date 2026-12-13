@@ -68,6 +68,17 @@ struct APIMessage: Codable {
     var content: String?
     var tool_calls: [ToolCall]?
     var tool_name: String?
+    /// Images JPEG encodées en base64 (sans préfixe `data:`), acceptées par
+    /// `messages[].images` côté serveur et par les modèles de vision Ollama.
+    var images: [String]?
+
+    init(role: String, content: String?, tool_calls: [ToolCall]? = nil, tool_name: String? = nil, images: [String]? = nil) {
+        self.role = role
+        self.content = content
+        self.tool_calls = tool_calls
+        self.tool_name = tool_name
+        self.images = images
+    }
 }
 
 struct ToolCall: Codable {
@@ -77,6 +88,28 @@ struct ToolCall: Codable {
 struct ToolFunction: Codable {
     let name: String
     let arguments: [String: JSONValue]
+
+    enum CodingKeys: String, CodingKey { case name, arguments }
+
+    init(name: String, arguments: [String: JSONValue]) {
+        self.name = name
+        self.arguments = arguments
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        // Ollama renvoie parfois les arguments sous forme de chaîne JSON.
+        if let dict = try? c.decode([String: JSONValue].self, forKey: .arguments) {
+            arguments = dict
+        } else if let raw = try? c.decode(String.self, forKey: .arguments),
+                  let data = raw.data(using: .utf8),
+                  let dict = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
+            arguments = dict
+        } else {
+            arguments = [:]
+        }
+    }
 }
 
 struct ToolSpec: Codable {
@@ -101,7 +134,8 @@ struct ChatResponse: Decodable {
     let message: APIMessage
 }
 
-// Message affiché et sauvegardé
+// Message affiché et sauvegardé. Les photos sont conservées en JPEG (Data) et
+// affichées dans la bulle ; elles sont reconverties en base64 à l'envoi.
 struct DisplayMessage: Identifiable, Codable, Equatable {
     enum Role: String, Codable, Equatable {
         case user, assistant
@@ -110,6 +144,29 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
     var id = UUID()
     let role: Role
     let text: String
+    var images: [Data]? = nil
+    var fileName: String? = nil
+    var at: Date = Date()
+
+    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at }
+
+    init(role: Role, text: String, images: [Data]? = nil, fileName: String? = nil, at: Date = Date()) {
+        self.role = role
+        self.text = text
+        self.images = images
+        self.fileName = fileName
+        self.at = at
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        role = (try? c.decode(Role.self, forKey: .role)) ?? .assistant
+        text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        images = try? c.decode([Data].self, forKey: .images)
+        fileName = try? c.decode(String.self, forKey: .fileName)
+        at = (try? c.decode(Date.self, forKey: .at)) ?? Date.distantPast
+    }
 }
 
 // Une conversation : stockée en local ET synchronisée avec Syntax Server.
@@ -120,21 +177,35 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
 // ressusciterait sur les autres appareils), on marque `deleted = true` avec
 // un `updatedAt` récent. Le serveur la retire alors de partout, puis purge
 // le tombstone après 30 jours.
+// `pinned` épingle la conversation en haut ; `autoTitleDone` empêche l'IA de
+// renommer une conversation que l'utilisateur a déjà renommée.
 struct Conversation: Identifiable, Codable, Equatable {
     var id: String = UUID().uuidString
     var title: String
     var messages: [DisplayMessage] = []
     var updatedAt: Date = Date()
     var deleted: Bool = false
+    var pinned: Bool = false
+    var autoTitleDone: Bool = false
 
-    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted }
+    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone }
 
-    init(id: String = UUID().uuidString, title: String, messages: [DisplayMessage] = [], updatedAt: Date = Date(), deleted: Bool = false) {
+    init(
+        id: String = UUID().uuidString,
+        title: String,
+        messages: [DisplayMessage] = [],
+        updatedAt: Date = Date(),
+        deleted: Bool = false,
+        pinned: Bool = false,
+        autoTitleDone: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.messages = messages
         self.updatedAt = updatedAt
         self.deleted = deleted
+        self.pinned = pinned
+        self.autoTitleDone = autoTitleDone
     }
 
     init(from decoder: Decoder) throws {
@@ -144,5 +215,52 @@ struct Conversation: Identifiable, Codable, Equatable {
         messages = (try? c.decode([DisplayMessage].self, forKey: .messages)) ?? []
         updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? Date()
         deleted = (try? c.decode(Bool.self, forKey: .deleted)) ?? false
+        pinned = (try? c.decode(Bool.self, forKey: .pinned)) ?? false
+        autoTitleDone = (try? c.decode(Bool.self, forKey: .autoTitleDone)) ?? false
     }
+}
+
+/// Construit les messages envoyés au serveur : prompt système + instructions
+/// personnalisées + historique récent, avec les photos en base64.
+enum PromptBuilder {
+    static let maxHistory = 20
+
+    static var systemPrompt: String {
+        var prompt = """
+        Tu es un assistant rigoureux et concis.
+        - Si des outils sont disponibles, utilise-les : calculator pour tout calcul, \
+        current_time pour la date et l'heure, get_weather pour la météo, \
+        convert_units pour les conversions, web_search pour l'actualité.
+        - Si aucun outil n'est disponible, réponds directement et n'invente jamais un résultat d'outil.
+        - Ne calcule jamais de tête : pose le calcul ou dis que tu ne peux pas le vérifier.
+        - Si tu ne sais pas, dis-le clairement au lieu de deviner.
+        - Réponds en français, de façon courte, en Markdown simple (listes, gras, blocs de code).
+        """
+        let custom = UserDefaults.standard.string(forKey: AppSettings.customInstructionsKey) ?? ""
+        let clean = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty {
+            prompt += "\n\nInstructions personnalisées de l'utilisateur (à respecter) :\n" + clean
+        }
+        return prompt
+    }
+
+    static func messages(for conversation: Conversation) -> [APIMessage] {
+        let recent = conversation.messages.suffix(maxHistory)
+        var result: [APIMessage] = [APIMessage(role: "system", content: systemPrompt)]
+        for message in recent {
+            let images = message.images?.compactMap { $0.isEmpty ? nil : $0.base64EncodedString() }
+            result.append(APIMessage(
+                role: message.role == .user ? "user" : "assistant",
+                content: message.text,
+                images: (images?.isEmpty == false) ? images : nil
+            ))
+        }
+        return result
+    }
+}
+
+enum AppSettings {
+    static let customInstructionsKey = "customInstructions"
+    static let textSizeKey = "textSizeOption"
+    static let faceIDKey = "faceIDEnabled"
 }

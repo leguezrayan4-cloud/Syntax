@@ -9,6 +9,8 @@ struct GenerationSnapshot: Decodable {
     let error: String?
     let lastSeq: Int
     let quota: Quota?
+    let createdAt: String?
+    let conversationId: String?
 }
 
 struct GenerationEventData: Decodable {

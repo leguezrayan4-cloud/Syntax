@@ -10,6 +10,8 @@ enum Theme {
     )
     static let background = Color(red: 0.07, green: 0.07, blue: 0.09)
     static let card = Color.white.opacity(0.06)
+    /// Version unie du dégradé, pour les fonds translucides (iOS 16 compatible).
+    static let accent = Color(red: 1.0, green: 0.45, blue: 0.0)
 }
 
 struct GradientCapsuleButtonStyle: ButtonStyle {

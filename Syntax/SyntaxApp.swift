@@ -6,6 +6,9 @@ struct SyntaxApp: App {
     @State private var tabBarHidden = false
     @State private var selectedTab = 0
     @AppStorage("darkAppearance") private var darkAppearance = true
+    @AppStorage(AppSettings.textSizeKey) private var textSizeOption = TextSizeOption.system.rawValue
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var lock = AppLock.shared
     private let sync: SyncService
 
     init() {
@@ -28,9 +31,7 @@ struct SyntaxApp: App {
                         .tag(1)
                 }
                 .tint(.orange)
-                // Barre d'onglets masquée pendant une conversation (section F/I).
                 .toolbar(tabBarHidden ? .hidden : .visible, for: .tabBar)
-                // Balayage horizontal entre les deux onglets principaux (section I).
                 .gesture(
                     DragGesture(minimumDistance: 40)
                         .onEnded { value in
@@ -41,13 +42,38 @@ struct SyntaxApp: App {
                 )
 
                 ToastOverlay()
+
+                if lock.locked {
+                    LockScreen()
+                        .transition(.opacity)
+                        .zIndex(2)
+                }
             }
             .preferredColorScheme(darkAppearance ? .dark : .light)
+            .dynamicTypeSize((TextSizeOption(rawValue: textSizeOption) ?? .system).range)
             .environmentObject(store)
             .onAppear {
                 Notifier.requestPermission()
                 sync.start()
-                Task { await store.pull() }
+                lock.lockIfNeeded()
+                Connectivity.shared.start { online in
+                    guard online else { return }
+                    Task { await OfflineQueue.shared.flush(store: store) }
+                }
+                Task {
+                    await store.pull()
+                    await OfflineQueue.shared.flush(store: store)
+                }
+            }
+            .onChange(of: scenePhase) { phase in
+                switch phase {
+                case .background:
+                    lock.lockIfNeeded()
+                case .active:
+                    Task { await OfflineQueue.shared.flush(store: store) }
+                default:
+                    break
+                }
             }
         }
     }

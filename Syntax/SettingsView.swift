@@ -1,5 +1,33 @@
 import SwiftUI
 
+enum TextSizeOption: String, CaseIterable, Identifiable {
+    case system, small, normal, large, xlarge
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "Système"
+        case .small: return "Petit"
+        case .normal: return "Normal"
+        case .large: return "Grand"
+        case .xlarge: return "Très grand"
+        }
+    }
+
+    /// On borne la taille dynamique au lieu de la fixer : la préférence
+    /// système reste respectée à l'intérieur de la plage choisie.
+    var range: ClosedRange<DynamicTypeSize> {
+        switch self {
+        case .system: return .xSmall ... .accessibility5
+        case .small: return .xSmall ... .medium
+        case .normal: return .small ... .large
+        case .large: return .large ... .xxLarge
+        case .xlarge: return .xLarge ... .accessibility5
+        }
+    }
+}
+
 // Réglages organisés comme les Réglages natifs d'iOS (section C). Chaque
 // contrôle est branché sur une vraie valeur lue ailleurs dans l'app
 // (ChatSession, Haptics, NotificationPrefs, ToastCenter, ConversationStore,
@@ -16,22 +44,24 @@ struct SettingsView: View {
     @AppStorage(ToastCenter.durationKey) private var toastDuration: Double = 3
     @AppStorage(L.languageKey) private var language = AppLanguage.french.rawValue
     @AppStorage("darkAppearance") private var darkAppearance = true
+    @AppStorage(AppSettings.customInstructionsKey) private var customInstructions = ""
+    @AppStorage(AppSettings.textSizeKey) private var textSize = TextSizeOption.system.rawValue
+    @AppStorage(AppSettings.faceIDKey) private var faceIDEnabled = false
 
-    @State private var serverURL: String = ServerCredentials.baseURL
-    @State private var apiKey: String = ServerCredentials.apiKey
     @State private var showClearConfirm = false
     @EnvironmentObject private var store: ConversationStore
+    @ObservedObject private var offline = OfflineQueue.shared
 
     var body: some View {
         NavigationStack {
             Form {
                 aiSection
+                instructionsSection
                 accessibilitySection
                 notificationsSection
                 conversationsSection
                 appearanceSection
                 languageSection
-                serverSection
                 aboutSection
             }
             .navigationTitle(t("settings.title"))
@@ -60,16 +90,39 @@ struct SettingsView: View {
         }
     }
 
+    private var instructionsSection: some View {
+        Section {
+            TextEditor(text: $customInstructions)
+                .frame(minHeight: 96)
+                .textInputAutocapitalization(.sentences)
+        } header: {
+            Text("Instructions personnalisées")
+        } footer: {
+            Text("Ton, prénom, préférences de réponse… Ce texte est envoyé à l'IA au début de chaque conversation. Laisse vide pour rien ajouter.")
+        }
+    }
+
     private var accessibilitySection: some View {
         Section {
             Toggle(t("settings.haptics"), isOn: $hapticsEnabled)
                 .onChange(of: hapticsEnabled) { newValue in
                     if newValue { Haptics.play(.navigation) }
                 }
+
+            Picker("Taille du texte", selection: $textSize) {
+                ForEach(TextSizeOption.allCases) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+
+            Toggle("Verrouiller avec Face ID", isOn: $faceIDEnabled)
+                .onChange(of: faceIDEnabled) { enabled in
+                    if enabled { Haptics.play(.importantAction) }
+                }
         } header: {
             Text(t("settings.accessibility"))
         } footer: {
-            Text(t("settings.haptics.footer"))
+            Text("La taille du texte suit aussi le réglage de ton iPhone. Le verrouillage Face ID protège l'app à chaque retour en arrière-plan.")
         }
     }
 
@@ -100,11 +153,13 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .lineLimit(2)
-                } else if ServerCredentials.isConfigured {
-                    Label("OK", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
-                    Text("—").foregroundStyle(.secondary)
+                    Label("OK", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 }
+            }
+            if offline.count > 0 {
+                Label("\(offline.count) message(s) en attente", systemImage: "wifi.exclamationmark")
+                    .foregroundStyle(.orange)
             }
             Button(role: .destructive) {
                 showClearConfirm = true
@@ -153,26 +208,6 @@ struct SettingsView: View {
             }
         } header: {
             Text(t("settings.language"))
-        }
-    }
-
-    private var serverSection: some View {
-        Section {
-            TextField("http://192.168.1.40:8787", text: $serverURL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .onChange(of: serverURL) { newValue in
-                    ServerCredentials.baseURL = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            SecureField(t("settings.server.key"), text: $apiKey)
-                .onChange(of: apiKey) { newValue in
-                    ServerCredentials.apiKey = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-        } header: {
-            Text(t("settings.server"))
-        } footer: {
-            Text(t("settings.server.footer"))
         }
     }
 

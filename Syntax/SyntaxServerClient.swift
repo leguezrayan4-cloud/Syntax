@@ -12,11 +12,11 @@ enum SyntaxServerError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "Renseigne l'adresse et la clé de ton serveur dans Réglages > Serveur."
+            return "L'application n'est pas configurée."
         case .badURL:
             return "Adresse de serveur invalide."
         case .unauthorized:
-            return "Clé de serveur refusée. Vérifie-la dans Réglages > Serveur."
+            return "Clé de serveur refusée. Vérifie SYNTAX_API_KEY sur le PC."
         case .quotaExceeded(let quota):
             return "Quota journalier atteint (\(quota.used)/\(quota.limit)). Réessaie demain."
         case .server(let code, let message):
@@ -61,6 +61,7 @@ struct SyntaxServerClient {
         req.setValue(deviceID, forHTTPHeaderField: "X-Syntax-Device")
         req.setValue(modelTier.headerValue, forHTTPHeaderField: "X-Syntax-Model")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(AppConfig.ngrokSkipWarning, forHTTPHeaderField: "ngrok-skip-browser-warning")
         return req
     }
 
@@ -101,6 +102,16 @@ struct SyntaxServerClient {
         return decoded
     }
 
+    /// Demande au serveur un titre court généré par l'IA à partir des
+    /// premiers échanges de la conversation.
+    func generateTitle(messages: [APIMessage]) async throws -> String {
+        var req = try request(path: "/api/title", method: "POST")
+        req.httpBody = try SyntaxJSON.encoder.encode(TitleRequest(messages: messages))
+        let data = try await send(req)
+        guard let decoded = try? SyntaxJSON.decoder.decode(TitleResponse.self, from: data) else { throw SyntaxServerError.decoding }
+        return decoded.title
+    }
+
     func fetchConversations() async throws -> [Conversation] {
         let req = try request(path: "/api/conversations", method: "GET")
         let data = try await send(req)
@@ -128,3 +139,5 @@ struct SyntaxServerClient {
 private struct QuotaEnvelope: Decodable { let quota: Quota }
 private struct ErrorEnvelope: Decodable { let error: String }
 private struct ConversationsEnvelope: Codable { var conversations: [Conversation] }
+private struct TitleRequest: Encodable { let messages: [APIMessage] }
+private struct TitleResponse: Decodable { let title: String }

@@ -40,8 +40,8 @@ final class ConversationStore: ObservableObject {
     }
 
     @discardableResult
-    func create() -> String {
-        let conversation = Conversation(title: "Nouvelle conversation")
+    func create(title: String = "Nouvelle conversation") -> String {
+        let conversation = Conversation(title: title)
         conversations.insert(conversation, at: 0)
         save()
         Task { await push() }
@@ -53,9 +53,40 @@ final class ConversationStore: ObservableObject {
         conversations[index].messages.append(message)
         conversations[index].updatedAt = Date()
         let userCount = conversations[index].messages.filter { $0.role == .user }.count
-        if message.role == .user, userCount == 1 {
+        if message.role == .user, userCount == 1, !conversations[index].autoTitleDone {
             conversations[index].title = Self.title(from: message.text)
         }
+        sortAndSave()
+        Task { await push() }
+    }
+
+    /// Retire la dernière réponse de l'assistant (utilisé par « Régénérer »).
+    func removeLastAssistant(from id: String) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }),
+              conversations[index].messages.last?.role == .assistant else { return }
+        conversations[index].messages.removeLast()
+        conversations[index].updatedAt = Date()
+        sortAndSave()
+        Task { await push() }
+    }
+
+    func togglePin(_ id: String) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[index].pinned.toggle()
+        conversations[index].updatedAt = Date()
+        sortAndSave()
+        Haptics.play(.importantAction)
+        Task { await push() }
+    }
+
+    /// Titre proposé par l'IA : uniquement si l'utilisateur n'a pas renommé.
+    func applyAutoTitle(_ id: String, title: String) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let index = conversations.firstIndex(where: { $0.id == id }),
+              !conversations[index].autoTitleDone else { return }
+        conversations[index].title = String(clean.prefix(60))
+        conversations[index].autoTitleDone = true
+        conversations[index].updatedAt = Date()
         sortAndSave()
         Task { await push() }
     }
@@ -64,6 +95,7 @@ final class ConversationStore: ObservableObject {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].title = clean
+        conversations[index].autoTitleDone = true
         conversations[index].updatedAt = Date()
         save()
         Task { await push() }
@@ -141,8 +173,15 @@ final class ConversationStore: ObservableObject {
                 byId[remoteConv.id] = remoteConv
             }
         }
-        conversations = byId.values.sorted { $0.updatedAt > $1.updatedAt }
+        conversations = Self.ordered(Array(byId.values))
         save()
+    }
+
+    private static func ordered(_ list: [Conversation]) -> [Conversation] {
+        list.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            return a.updatedAt > b.updatedAt
+        }
     }
 
     private static func title(from text: String) -> String {
@@ -151,14 +190,14 @@ final class ConversationStore: ObservableObject {
     }
 
     private func sortAndSave() {
-        conversations.sort { $0.updatedAt > $1.updatedAt }
+        conversations = Self.ordered(conversations)
         save()
     }
 
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? SyntaxJSON.decoder.decode([Conversation].self, from: data) else { return }
-        conversations = decoded.sorted { $0.updatedAt > $1.updatedAt }
+        conversations = Self.ordered(decoded)
     }
 
     private func save() {
