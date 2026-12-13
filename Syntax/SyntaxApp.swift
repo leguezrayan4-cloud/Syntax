@@ -12,6 +12,7 @@ struct SyntaxApp: App {
     @ObservedObject private var lock = AppLock.shared
     @ObservedObject private var account = AccountSession.shared
     @StateObject private var boot = BootLoader()
+    @State private var showWelcome = !WelcomeStorage.hasSeen
     private let sync: SyncService
 
     var appearance: AppearanceMode {
@@ -67,6 +68,14 @@ struct SyntaxApp: App {
                     LoadingScreenView(boot: boot)
                         .transition(.opacity)
                         .zIndex(3)
+                }
+
+                // Montré une seule fois, avant tout le reste (y compris le chargement) :
+                // l'utilisateur comprend ce qu'est l'app avant de voir quoi que ce soit d'autre.
+                if showWelcome {
+                    WelcomeView { withAnimation { showWelcome = false } }
+                        .transition(.opacity)
+                        .zIndex(4)
                 }
             }
             .preferredColorScheme(appearance.colorScheme)
