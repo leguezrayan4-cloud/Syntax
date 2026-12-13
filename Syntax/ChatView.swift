@@ -404,7 +404,7 @@ struct ChatView: View {
                 }
 
                 if isEditingMessage, let editingId = editingMessageId,
-                   let msg = messages.first(where: { $0.id == editingId }) {
+                   messages.contains(where: { $0.id == editingId }) {
                     TextField("Modifier le message", text: $editText, axis: .vertical)
                         .focused($inputFocused)
                         .lineLimit(1...3)

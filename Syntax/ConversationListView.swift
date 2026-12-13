@@ -382,14 +382,15 @@ struct HighlightedText: View {
     let highlightColor: Color
 
     var body: some View {
-        let queryClean = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !queryClean.isEmpty else {
-            Text(text)
-            return
-        }
+        Text(highlightedString())
+    }
+
+    private func highlightedString() -> AttributedString {
         var attributed = AttributedString(text)
-        let rangeStart = text.startIndex
-        var searchRange: Range<String.Index> = rangeStart..<text.endIndex
+        let queryClean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !queryClean.isEmpty else { return attributed }
+
+        var searchRange: Range<String.Index> = text.startIndex..<text.endIndex
         while let found = text.range(
             of: queryClean,
             options: .caseInsensitive,
@@ -403,6 +404,6 @@ struct HighlightedText: View {
             }
             searchRange = found.upperBound..<text.endIndex
         }
-        Text(attributed)
+        return attributed
     }
 }
