@@ -312,15 +312,10 @@ private struct AppearanceSettingsView: View {
                     Label("Police des réponses de l'IA", systemImage: "textformat")
                 }
 
-                // Paramètre pour afficher/masquer la barre du bas dans une conversation
-                Toggle("Masquer la barre du bas dans les conversations", isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: AppSettings.bottomBarHiddenKey) },
-                    set: { UserDefaults.standard.set($0, forKey: AppSettings.bottomBarHiddenKey) }
-                ))
             } header: {
                 Text("Apparence")
             } footer: {
-                Text("Choisissez le mode clair, sombre ou suivez le réglage du système. Vous pouvez aussi masquer la barre du bas quand vous êtes dans une conversation.")
+                Text("Choisissez le mode clair, sombre ou suivez le réglage du système.")
             }
         }
         .navigationTitle("Apparence")

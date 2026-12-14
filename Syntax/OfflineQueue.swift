@@ -77,7 +77,7 @@ final class OfflineQueue: ObservableObject {
                 let final = try await waitForCompletion(client: client, id: created.id, initial: created)
 
                 if final.status == "done" || final.status == "cancelled" {
-                    if !final.text.isEmpty {
+                    if !final.text.isEmpty, !Self.alreadyInConversation(final.text, conversationId: item.conversationId, store: store) {
                         store.append(
                             DisplayMessage(role: .assistant, text: final.text, at: Date()),
                             to: item.conversationId
@@ -110,6 +110,13 @@ final class OfflineQueue: ObservableObject {
                 remove(item.id)
             }
         }
+    }
+
+    /// Vrai si la réponse est déjà dans la conversation (affichée pendant le streaming
+    /// ou récupérée par la reprise), ou si la conversation n'existe plus.
+    private static func alreadyInConversation(_ text: String, conversationId: String, store: ConversationStore) -> Bool {
+        guard let conversation = store.conversation(conversationId) else { return true }
+        return conversation.messages.suffix(4).contains { $0.role == .assistant && $0.text == text }
     }
 
     private func waitForCompletion(

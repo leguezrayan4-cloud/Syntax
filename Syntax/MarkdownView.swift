@@ -13,6 +13,7 @@ struct MarkdownView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .font(AIFont.current.font(size: 16))
     }
 
     private static func headingFont(_ level: Int) -> Font {
