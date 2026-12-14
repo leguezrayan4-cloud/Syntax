@@ -255,11 +255,17 @@ struct ConversationListView: View {
         }
     }
 
+    /// Vrai quand il n'y a strictement rien à montrer (ni projet, ni conversation) et
+    /// qu'on n'est pas en train de chercher : on affiche un état vide à la place de la liste.
+    private var isCompletelyEmpty: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && store.projects.isEmpty
+            && store.unassignedConversations.isEmpty
+    }
+
     private var conversationList: some View {
         List(selection: isEditing ? $selection : .constant(Set<String>())) {
-            if !isEditing {
-                projectsSection
-            }
+            projectsSection
 
             ForEach(sections) { section in
                 Section {
@@ -278,33 +284,128 @@ struct ConversationListView: View {
         .scrollContentBackground(.hidden)
         .background(Rectangle().fill(Theme.backgroundGradient).ignoresSafeArea())
         .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+        // Barre « Projets » fixe : reste toujours visible en haut, même en scrollant,
+        // contrairement à un simple header de section qui défile avec son contenu.
+        .safeAreaInset(edge: .top) {
+            projectsBar
+        }
+        .overlay {
+            if isCompletelyEmpty {
+                emptyState
+            }
+        }
     }
 
-    /// Barre du bas : « + Nouveau » hors édition ; actions sur la sélection en édition.
+    /// Barre fixe, toujours visible, avec le titre « Projets » et un bouton + bien visible
+    /// (créer ou rejoindre un projet) : ne défile jamais, contrairement à l'ancien header.
+    private var projectsBar: some View {
+        HStack {
+            Text("Projets")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                Button {
+                    showNewProject = true
+                } label: {
+                    Label("Créer un projet", systemImage: "folder.badge.plus")
+                }
+                Button {
+                    showJoin = true
+                } label: {
+                    Label("Rejoindre un projet", systemImage: "person.badge.key")
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Theme.gradient))
+            }
+            .disabled(isEditing)
+            .opacity(isEditing ? 0.4 : 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 44))
+                .foregroundStyle(Theme.gradient)
+            Text("Aucune conversation pour l'instant")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("Appuie sur « \(t("list.new")) » en bas pour démarrer, ou crée un projet pour organiser tes discussions.")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.65))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+        }
+        .padding(.bottom, 60) // compense visuellement la barre du bas et la barre « Projets »
+        .allowsHitTesting(false)
+    }
+
+    /// Tous les identifiants sélectionnables en mode édition : conversations hors
+    /// projet + conversations de chaque projet (visibles grâce au dépliage forcé
+    /// pendant l'édition, voir projectsSection).
+    private var allSelectableIDs: Set<String> {
+        var ids = Set(filtered.map(\.id))
+        for project in store.projects {
+            ids.formUnion(store.conversations(in: project).map(\.id))
+        }
+        return ids
+    }
+
+    private func toggleSelectAll() {
+        let all = allSelectableIDs
+        selection = (selection.count >= all.count && !all.isEmpty) ? [] : all
+        Haptics.play(.navigation)
+    }
+
+    /// Barre du bas : « + Nouveau » hors édition ; « Tout sélectionner » + actions en édition.
     /// Pas de fond ajouté : les boutons gardent uniquement leur dégradé.
     @ViewBuilder
     private var bottomBar: some View {
         if isEditing {
-            if !selection.isEmpty {
-                HStack(spacing: 12) {
-                    if !store.projects.isEmpty {
-                        Button {
-                            showMoveToProject = true
-                        } label: {
-                            Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+            VStack(spacing: 10) {
+                if !selection.isEmpty {
+                    HStack(spacing: 12) {
+                        if !store.projects.isEmpty {
+                            Button {
+                                showMoveToProject = true
+                            } label: {
+                                Label("Déplacer vers projet", systemImage: "folder.fill.badge.plus")
+                            }
+                            .buttonStyle(GradientCapsuleButtonStyle())
                         }
-                        .buttonStyle(GradientCapsuleButtonStyle())
+                        Button(role: .destructive) {
+                            showDeleteSelected = true
+                        } label: {
+                            Label("\(t("list.delete.selected")) (\(selection.count))", systemImage: "trash")
+                        }
+                        .buttonStyle(DestructiveCapsuleButtonStyle())
                     }
-                    Button(role: .destructive) {
-                        showDeleteSelected = true
-                    } label: {
-                        Label("\(t("list.delete.selected")) (\(selection.count))", systemImage: "trash")
-                    }
-                    .buttonStyle(DestructiveCapsuleButtonStyle())
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
+                let all = allSelectableIDs
+                if !all.isEmpty {
+                    Button {
+                        toggleSelectAll()
+                    } label: {
+                        Label(
+                            selection.count >= all.count ? "Tout désélectionner" : "Tout sélectionner",
+                            systemImage: selection.count >= all.count ? "checkmark.circle.fill" : "checkmark.circle"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.accent)
+                }
             }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
         } else {
             Button {
                 openNewConversation()
@@ -319,9 +420,19 @@ struct ConversationListView: View {
 
     private var projectsSection: some View {
         Section {
+            if filteredProjects.isEmpty {
+                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? "Aucun projet pour l'instant. Touche le + ci-dessus pour en créer un."
+                     : "Aucun projet ne correspond à ta recherche.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(filteredProjects) { project in
                 projectRow(project)
-                if expandedProjects.contains(project.id) {
+                // Pendant l'édition, on déplie automatiquement pour pouvoir
+                // sélectionner les conversations du projet (sinon elles ne sont
+                // pas accessibles pour une suppression/déplacement groupé).
+                if expandedProjects.contains(project.id) || isEditing {
                     let chats = store.conversations(in: project)
                     if chats.isEmpty {
                         Text("Aucune conversation dans ce projet.")
@@ -333,28 +444,6 @@ struct ConversationListView: View {
                         row(conversation)
                             .padding(.leading, 30)
                     }
-                }
-            }
-        } header: {
-            HStack {
-                Text("Projets")
-                    .font(.footnote.weight(.semibold))
-                    .textCase(nil)
-                Spacer()
-                Menu {
-                    Button {
-                        showNewProject = true
-                    } label: {
-                        Label("Créer un projet", systemImage: "folder.badge.plus")
-                    }
-                    Button {
-                        showJoin = true
-                    } label: {
-                        Label("Rejoindre un projet", systemImage: "person.badge.key")
-                    }
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .foregroundStyle(Theme.accent)
                 }
             }
         }
@@ -399,17 +488,19 @@ struct ConversationListView: View {
 
             ProjectStatusBadge(isShared: project.isShared)
 
+            // Bouton bien visible et séparé du reste de la ligne (qui, elle, déplie/replie) :
+            // c'est le seul moyen d'ouvrir la gestion du projet (membres, partage, etc.).
             Button {
                 path.append(.project(project.id))
             } label: {
-                Text("Gérer")
-                    .font(.caption.weight(.semibold))
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Theme.gradient))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Theme.gradient))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Gérer le projet")
         }
         .padding(.vertical, 4)
         .contextMenu {

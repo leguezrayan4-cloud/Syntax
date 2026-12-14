@@ -29,6 +29,12 @@ struct ProjectDetailView: View {
     @State private var inviteCode: String?
     @State private var inviteError: String?
 
+    // Sélection multiple sur les conversations du projet (retirer / supprimer en groupe).
+    @State private var isEditingConversations = false
+    @State private var selection: Set<String> = []
+    @State private var showRemoveSelected = false
+    @State private var showDeleteSelected = false
+
     private var project: Project? {
         store.project(projectId)
     }
@@ -41,7 +47,7 @@ struct ProjectDetailView: View {
     var body: some View {
         Group {
             if let project {
-                List {
+                List(selection: isEditingConversations ? $selection : .constant(Set<String>())) {
                     Section {
                         Toggle(isOn: Binding(
                             get: { project.isShared },
@@ -88,6 +94,7 @@ struct ProjectDetailView: View {
                                     }
                                 }
                             }
+                            .tag(conversation.id)
                             .swipeActions(edge: .trailing) {
                                 Button {
                                     store.removeConversationFromProject(conversation.id)
@@ -98,10 +105,88 @@ struct ProjectDetailView: View {
                             }
                         }
                     } header: {
-                        Text("Conversations")
+                        HStack {
+                            Text("Conversations")
+                            Spacer()
+                            // Sélection multiple : retirer ou supprimer plusieurs
+                            // conversations du projet d'un coup, comme dans la liste principale.
+                            if !projectConversations.isEmpty {
+                                Button(isEditingConversations ? t("list.done") : t("list.edit")) {
+                                    withAnimation {
+                                        isEditingConversations.toggle()
+                                        if !isEditingConversations { selection.removeAll() }
+                                    }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .textCase(nil)
+                            }
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
+                .environment(\.editMode, .constant(isEditingConversations ? .active : .inactive))
+                .safeAreaInset(edge: .bottom) {
+                    if isEditingConversations {
+                        VStack(spacing: 10) {
+                            if !selection.isEmpty {
+                                HStack(spacing: 12) {
+                                    Button {
+                                        showRemoveSelected = true
+                                    } label: {
+                                        Label("Retirer (\(selection.count))", systemImage: "folder.badge.minus")
+                                    }
+                                    .buttonStyle(GradientCapsuleButtonStyle())
+                                    if project.role == "owner" {
+                                        Button(role: .destructive) {
+                                            showDeleteSelected = true
+                                        } label: {
+                                            Label("\(t("common.delete")) (\(selection.count))", systemImage: "trash")
+                                        }
+                                        .buttonStyle(DestructiveCapsuleButtonStyle())
+                                    }
+                                }
+                            }
+                            if !projectConversations.isEmpty {
+                                Button {
+                                    let allIDs = Set(projectConversations.map(\.id))
+                                    selection = (selection.count >= allIDs.count) ? [] : allIDs
+                                } label: {
+                                    let allSelected = selection.count >= projectConversations.count
+                                    Label(
+                                        allSelected ? "Tout désélectionner" : "Tout sélectionner",
+                                        systemImage: allSelected ? "checkmark.circle.fill" : "checkmark.circle"
+                                    )
+                                    .font(.subheadline.weight(.semibold))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial)
+                    }
+                }
+                .confirmationDialog("Retirer ces conversations du projet ?", isPresented: $showRemoveSelected, titleVisibility: .visible) {
+                    Button("Retirer", role: .destructive) {
+                        for id in selection { store.removeConversationFromProject(id) }
+                        selection.removeAll()
+                        isEditingConversations = false
+                    }
+                    Button(t("common.cancel"), role: .cancel) {}
+                } message: {
+                    Text("Elles reviennent dans ta liste principale, rien n'est supprimé.")
+                }
+                .confirmationDialog(t("common.delete"), isPresented: $showDeleteSelected, titleVisibility: .visible) {
+                    Button(t("common.delete"), role: .destructive) {
+                        store.delete(selection)
+                        selection.removeAll()
+                        isEditingConversations = false
+                    }
+                    Button(t("common.cancel"), role: .cancel) {}
+                } message: {
+                    Text("Cette action est définitive.")
+                }
                 .navigationTitle(project.name)
                 .toolbar {
                     if project.canManage {
