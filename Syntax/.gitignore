@@ -1,0 +1,13 @@
+.DS_Store
+build/
+derived/
+*.xcodeproj/
+
+# Serveur : secrets et données locales, jamais publiés.
+SyntaxServer/.env
+SyntaxServer/node_modules/
+SyntaxServer/.runtime/
+SyntaxServer/adresse-serveur.txt
+SyntaxServer/data/*.json
+SyntaxServer/data/generations/
+SyntaxServer/data/conversations/

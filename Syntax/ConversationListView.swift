@@ -265,7 +265,9 @@ struct ConversationListView: View {
 
     private var conversationList: some View {
         List(selection: isEditing ? $selection : .constant(Set<String>())) {
-            projectsSection
+            if !isCompletelyEmpty {
+                projectsSection
+            }
 
             ForEach(sections) { section in
                 Section {
@@ -284,11 +286,6 @@ struct ConversationListView: View {
         .scrollContentBackground(.hidden)
         .background(Rectangle().fill(Theme.backgroundGradient).ignoresSafeArea())
         .environment(\.editMode, .constant(isEditing ? .active : .inactive))
-        // Barre « Projets » fixe : reste toujours visible en haut, même en scrollant,
-        // contrairement à un simple header de section qui défile avec son contenu.
-        .safeAreaInset(edge: .top) {
-            projectsBar
-        }
         .overlay {
             if isCompletelyEmpty {
                 emptyState
@@ -298,7 +295,7 @@ struct ConversationListView: View {
 
     /// Barre fixe, toujours visible, avec le titre « Projets » et un bouton + bien visible
     /// (créer ou rejoindre un projet) : ne défile jamais, contrairement à l'ancien header.
-    private var projectsBar: some View {
+    private var projectsHeader: some View {
         HStack {
             Text("Projets")
                 .font(.subheadline.weight(.semibold))
@@ -327,7 +324,7 @@ struct ConversationListView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .background(Theme.backgroundGradient)
     }
 
     private var emptyState: some View {
@@ -343,9 +340,16 @@ struct ConversationListView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
+            Button {
+                showNewProject = true
+            } label: {
+                Label("Créer un projet", systemImage: "folder.badge.plus")
+            }
+            .buttonStyle(GradientCapsuleButtonStyle())
+            .padding(.top, 6)
         }
+        .padding(.horizontal, 24)
         .padding(.bottom, 60) // compense visuellement la barre du bas et la barre « Projets »
-        .allowsHitTesting(false)
     }
 
     /// Tous les identifiants sélectionnables en mode édition : conversations hors
@@ -446,6 +450,8 @@ struct ConversationListView: View {
                     }
                 }
             }
+        } header: {
+            projectsHeader
         }
     }
 
