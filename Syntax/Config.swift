@@ -29,8 +29,8 @@ enum AIModel: String, CaseIterable, Identifiable {
     /// Modèles utilisés côté serveur : le texte (outils) et la vision (photos).
     /// Le serveur impose de toute façon son propre modèle : ce champ sert
     /// uniquement d'indication locale / d'en-tête X-Syntax-Model.
-    var ollamaName: String { "qwen2.5:3b" }
-    static let visionModelName = "gemma3:4b"
+    var ollamaName: String { "syntax-llama" }
+    static let visionModelName = "syntax-llama-vision"
 
     var headerValue: String { rawValue }
 }
