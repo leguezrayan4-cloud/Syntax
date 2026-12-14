@@ -122,7 +122,7 @@ final class ChatSession: ObservableObject {
             busy = false
             currentID = nil
             replacingMessageId = nil
-            if case .network = error, !wasReplacing {
+            if error.isTransient, !wasReplacing {
                 OfflineQueue.shared.enqueue(
                     conversationId: conversationID,
                     requestId: requestId,
@@ -245,9 +245,12 @@ final class ChatSession: ObservableObject {
         }
 
         var cursor = 0
+        var failures = 0
         while true {
             do {
                 let page = try await client.events(id: id, after: cursor)
+                failures = 0
+                errorText = nil
                 for event in page.events {
                     cursor = max(cursor, event.seq)
                     switch event.type {
@@ -264,10 +267,17 @@ final class ChatSession: ObservableObject {
                     return
                 }
             } catch {
-                // Connexion perdue : la génération continue sur le serveur.
-                // Elle sera reprise à la prochaine ouverture de la conversation.
-                errorText = "Connexion interrompue. La génération continue sur le serveur."
-                return
+                // Connexion perdue : la génération continue sur le serveur. On réessaie
+                // avec un délai croissant (environ 2 minutes) avant d'abandonner ; sinon la
+                // réponse n'apparaîtrait qu'à la prochaine ouverture de la conversation.
+                failures += 1
+                if failures > 40 {
+                    errorText = "Connexion interrompue. La génération continue sur le serveur : rouvre la conversation pour récupérer la réponse."
+                    return
+                }
+                errorText = "Connexion instable… nouvelle tentative."
+                try? await Task.sleep(nanoseconds: UInt64(min(failures, 6)) * 1_000_000_000)
+                continue
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
@@ -321,7 +331,18 @@ final class ChatSession: ObservableObject {
         }
 
         let snapshot = try? await client.generation(id: id)
-        let text = snapshot?.text ?? fallbackText ?? draft
+        // Texte déjà reçu pendant le streaming (partie affichée + partie encore en file).
+        let streamed = draft + pendingText
+        // Le texte du serveur fait foi, mais s'il est vide on garde ce qui a été reçu :
+        // sinon la réponse disparaîtrait sans message.
+        let text: String
+        if let serverText = snapshot?.text, !serverText.isEmpty {
+            text = serverText
+        } else if let fallbackText, !fallbackText.isEmpty {
+            text = fallbackText
+        } else {
+            text = streamed
+        }
         let lines = activities
         draft = ""
         pendingText = ""
@@ -331,6 +352,9 @@ final class ChatSession: ObservableObject {
         }
 
         switch status {
+        case "done" where text.isEmpty:
+            errorText = "L'IA n'a pas renvoyé de réponse. Réessaie ou utilise « Régénérer »."
+            Haptics.play(.warning)
         case "done":
             Haptics.play(.success)
             if shouldNotify {
@@ -371,7 +395,7 @@ final class ChatSession: ObservableObject {
         }
 
         let last = store.conversation(conversationID)?.messages.last
-        if last?.role == .assistant, last?.text == text, lines == nil { return }
+        if last?.role == .assistant, last?.text == text { return }
 
         var message = DisplayMessage(role: .assistant, text: text, at: Date())
         message.activities = lines

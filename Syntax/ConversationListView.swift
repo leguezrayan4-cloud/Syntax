@@ -48,6 +48,8 @@ struct ConversationListView: View {
         guard !query.isEmpty else { return visible }
         return visible.filter { conversation in
             if conversation.title.localizedCaseInsensitiveContains(query) { return true }
+            // Le contenu d'une conversation verrouillée ne se retrouve pas par la recherche.
+            if conversation.locked { return false }
             return conversation.messages.contains { $0.text.localizedCaseInsensitiveContains(query) }
         }
     }
@@ -545,6 +547,11 @@ struct ConversationListView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
+                        if conversation.locked {
+                            Image(systemName: "lock.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         if conversation.pinned {
                             Image(systemName: "pin.fill")
                                 .font(.caption2)
@@ -558,7 +565,12 @@ struct ConversationListView: View {
                         .font(.headline)
                         .lineLimit(1)
                     }
-                    if let preview = previewText(conversation) {
+                    if conversation.locked {
+                        Text("Conversation verrouillée")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if let preview = previewText(conversation) {
                         Text(preview)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -578,7 +590,14 @@ struct ConversationListView: View {
         .tag(conversation.id)
         .contextMenu {
             Button {
-                store.toggleLock(conversation.id)
+                // Enlever un verrou demande Face ID : sinon n'importe qui tenant le téléphone le pourrait.
+                if conversation.locked {
+                    Task {
+                        if await ChatLock.authenticate() { store.toggleLock(conversation.id) }
+                    }
+                } else {
+                    store.toggleLock(conversation.id)
+                }
             } label: {
                 Label(conversation.locked ? "Déverrouiller la conversation" : "Verrouiller la conversation", systemImage: conversation.locked ? "lock.open" : "lock")
             }

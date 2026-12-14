@@ -18,12 +18,12 @@ Chaîne : **iPhone → HTTPS (ngrok, domaine fixe) → Syntax Server → Ollama 
 - Écran vide avec suggestions de départ.
 - Lignes d'activité en direct (« Connexion à Ollama », « Recherche web… »).
 - Quota journalier affiché, indicateur « l'IA écrit… » animé.
-- Verrouillage par **Face ID**.
+- Verrouillage par **Face ID** : pour toute l'app et/ou par conversation (Réglages > Sécurité).
 - Export d'une conversation en **texte** ou **PDF**.
 - Instructions personnalisées (ton, prénom, préférences).
 - **Dictée vocale** et lecture à voix haute.
 - Photos et fichiers texte en pièce jointe.
-- **File d'attente hors-ligne** : le message part automatiquement au retour du réseau.
+- **File d'attente hors-ligne** : le message part automatiquement au retour du réseau ou du serveur (nouveaux essais à délai croissant, bouton « Réessayer », jamais de message perdu sur une panne passagère).
 - Taille de texte réglable, compatible Dynamic Type.
 - Reprise après fermeture : le serveur continue la génération, l'app récupère
   la réponse ou l'activité en cours à la réouverture.

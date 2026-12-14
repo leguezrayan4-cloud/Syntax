@@ -478,9 +478,19 @@ struct ChatView: View {
                     .foregroundStyle(quota.remaining == 0 ? Color.orange : Color.secondary)
             }
             if queue.count > 0 {
-                Label("\(queue.count) en attente", systemImage: "wifi.exclamationmark")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+                Button {
+                    Haptics.play(.navigation)
+                    queue.retryNow()
+                } label: {
+                    if queue.isSending {
+                        Label("Envoi de \(queue.count) message(s)…", systemImage: "arrow.triangle.2.circlepath")
+                    } else {
+                        Label("\(queue.count) en attente · Réessayer", systemImage: "wifi.exclamationmark")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.caption2)
+                .foregroundStyle(.orange)
             }
             Spacer()
             if !connectivity.isOnline {
