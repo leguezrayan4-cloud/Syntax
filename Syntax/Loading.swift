@@ -13,7 +13,7 @@ final class BootLoader: ObservableObject {
     }
 
     /// Durée minimale d'affichage : le temps que « Syntax... » s'écrive en entier.
-    private static let minimumDisplay: TimeInterval = 2.2
+    private static let minimumDisplay: TimeInterval = 1.2
 
     func run(store: ConversationStore) async {
         let started = Date()
@@ -58,7 +58,7 @@ struct LoadingScreenView: View {
                 .fill(Theme.backgroundGradient)
                 .ignoresSafeArea()
 
-            SyntaxTypingAnimation(size: 20)
+            SyntaxTypingAnimation(size: 20, loop: true)
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }

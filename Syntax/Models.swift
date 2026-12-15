@@ -301,6 +301,10 @@ enum PromptBuilder {
 
 enum AppSettings {
     static let customInstructionsKey = "customInstructions"
+    /// Portée de la mémoire de l'IA : par chat (défaut) ou globale au compte.
+    static let memoryScopeKey = "memoryScope"
+    static let memoryScopeChat = "chat"
+    static let memoryScopeGlobal = "global"
     static let textSizeKey = "textSizeOption"
     static let faceIDKey = "faceIDEnabled"
     static let appearanceKey = "appearanceMode"

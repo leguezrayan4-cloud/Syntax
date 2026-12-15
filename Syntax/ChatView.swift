@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var showFileImporter = false
     @State private var showAttachChoice = false
     @State private var showModelPicker = false
+    @State private var showDrawer = false
     @ObservedObject private var catalog = ModelCatalog.shared
     @AppStorage(ChosenModel.key) private var chosenModel = ""
     @AppStorage("aiModel") private var tierRaw = AIModel.free.rawValue
@@ -92,7 +93,7 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        let hasText = !input.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasText = !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return (hasText || !pendingImages.isEmpty || !pendingFiles.isEmpty || speech.isRecording) && !session.busy
     }
 
@@ -140,11 +141,27 @@ struct ChatView: View {
                 chatLockOverlay
             }
         }
+        .overlay {
+            if showDrawer {
+                ConversationDrawer(store: store, currentID: conversationID) {
+                    withAnimation(.easeOut(duration: 0.25)) { showDrawer = false }
+                }
+                .transition(.opacity)
+            }
+        }
         .navigationTitle(chatLocked ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if !chatLocked {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.25)) { showDrawer.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                }
+            }
+
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     showPrompts = true
@@ -226,7 +243,6 @@ struct ChatView: View {
             }
         }
         .onDisappear {
-            tabBarHidden = false
             if ChatPresence.openConversationID == conversationID {
                 ChatPresence.openConversationID = nil
             }
@@ -555,16 +571,6 @@ struct ChatView: View {
                         .background(Circle().fill(Color.white.opacity(0.1)))
                 }
 
-                Button {
-                    showModelPicker = true
-                } label: {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 14 * s, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34 * s, height: 34 * s)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
-                }
-
                 if isEditingMessage, let editingId = editingMessageId,
                    messages.contains(where: { $0.id == editingId }) {
                     TextField("Modifier le message", text: $editText, axis: .vertical)
@@ -608,11 +614,22 @@ struct ChatView: View {
                 } else {
                     TextField(t("chat.placeholder"), text: $input, axis: .vertical)
                         .focused($inputFocused)
-                        .lineLimit(1...5)
+                        .lineLimit(1...6)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .frame(minHeight: 40 * s)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.08)))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                }
+
+                Button {
+                    showModelPicker = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14 * s, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34 * s, height: 34 * s)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
                 }
 
                 if !isEditingMessage {
@@ -1181,11 +1198,29 @@ struct ThinkingLine: View {
                     }
                 }
             }
-            ForEach(lines) { line in
-                ActivityLineView(line: line, isLive: live && line.id == lines.last?.id)
+            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                TreeNode(isLast: index == lines.count - 1) {
+                    ActivityLineView(line: line, isLive: live && line.id == lines.last?.id)
+                }
             }
         }
         .padding(.leading, 18)
+    }
+}
+
+/// Une étape de la chronologie : un trait vertical à gauche la relie à la suivante.
+struct TreeNode<Content: View>: View {
+    let isLast: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Rectangle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: 1)
+                .frame(maxHeight: isLast ? 12 : .infinity)
+            content()
+        }
     }
 }
 
@@ -1283,6 +1318,13 @@ struct ActivityLineView: View {
             }
             .frame(height: min(CGFloat(line.subLines.count) * 17, Self.maxScrollHeight))
             .padding(.leading, 24)
+            .overlay(alignment: .leading) {
+                // Trait qui relie les détails à leur étape.
+                Rectangle()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(width: 1)
+                    .padding(.leading, 11)
+            }
             .onChange(of: line.subLines.count) { _ in
                 guard let last = line.subLines.last else { return }
                 withAnimation(.easeOut(duration: 0.25)) {
@@ -1318,11 +1360,15 @@ extension UIImage {
 struct SyntaxTypingAnimation: View {
     var activity: String? = nil
     var size: CGFloat = 13
+    /// Sans activité, « Syntax... » recommence en boucle (écran de chargement).
+    var loop: Bool = false
 
     private static let word = Array("Syntax...")
     private static let syntaxCharDelay = 0.15
     private static let syntaxHold = 0.5
     private static let labelCharDelay = 0.04
+    /// Pause, une fois l'activité écrite, avant qu'elle recommence.
+    private static let labelPause = 0.6
 
     @State private var appeared = Date()
     @State private var labelStarted = Date()
@@ -1348,13 +1394,19 @@ struct SyntaxTypingAnimation: View {
             // « Syntax... » d'abord, une seule fois.
             let shown: String = {
                 if sinceStart < syntaxEnd || labelChars == nil {
-                    let typed = min(Self.word.count, Int(sinceStart / Self.syntaxCharDelay))
+                    let elapsed = (labelChars == nil && loop)
+                        ? sinceStart.truncatingRemainder(dividingBy: syntaxEnd + Self.labelPause)
+                        : sinceStart
+                    let typed = min(Self.word.count, Int(elapsed / Self.syntaxCharDelay))
                     return String(Self.word.prefix(typed))
                 }
                 // Puis l'activité en cours, écrite lettre par lettre.
                 let chars = labelChars ?? []
                 let since = max(0, now.timeIntervalSince(max(labelStarted, appeared.addingTimeInterval(syntaxEnd))))
-                let typed = min(chars.count, Int(since / Self.labelCharDelay))
+                // Écriture, pause, puis on recommence depuis le début, en boucle.
+                let cycle = Double(chars.count) * Self.labelCharDelay + Self.labelPause
+                let position = cycle > 0 ? since.truncatingRemainder(dividingBy: cycle) : 0
+                let typed = min(chars.count, Int(position / Self.labelCharDelay))
                 return String(chars.prefix(typed))
             }()
 

@@ -115,6 +115,7 @@ struct SettingsView: View {
 /// Général : modèle IA, instructions personnalisées, langue, notifications.
 private struct GeneralSettingsView: View {
     @AppStorage("aiModel") private var aiModel = AIModel.free.rawValue
+    @AppStorage(AppSettings.memoryScopeKey) private var memoryScope = AppSettings.memoryScopeChat
     @AppStorage(AppSettings.customInstructionsKey) private var customInstructions = ""
     @AppStorage(L.languageKey) private var language = AppLanguage.french.rawValue
     @AppStorage(NotificationPrefs.masterKey) private var notificationsEnabled = true
@@ -148,6 +149,11 @@ private struct GeneralSettingsView: View {
             }
 
             Section {
+                Picker("Mémoire de l'IA", selection: $memoryScope) {
+                    Text("Par chat").tag(AppSettings.memoryScopeChat)
+                    Text("Globale (compte)").tag(AppSettings.memoryScopeGlobal)
+                }
+
                 Picker(t("settings.language"), selection: $language) {
                     ForEach(AppLanguage.allCases) { lang in
                         Text(lang.title).tag(lang.rawValue)

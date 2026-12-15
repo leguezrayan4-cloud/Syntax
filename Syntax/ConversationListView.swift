@@ -140,10 +140,16 @@ struct ConversationListView: View {
                         ProjectDetailView(projectId: id, store: store)
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .syntaxOpenConversation)) { note in
+                    guard let id = note.object as? String else { return }
+                    withAnimation { path = [.chat(ChatRoute(id: id))] }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .syntaxNewConversation)) { _ in
                     openNewConversation()
                 }
                 .onAppear {
+                    // La liste redevient visible une fois le retour terminé : la barre revient à ce moment-là.
+                    tabBarHidden = false
                     if UserDefaults.standard.bool(forKey: "pendingNewConversation") {
                         UserDefaults.standard.set(false, forKey: "pendingNewConversation")
                         openNewConversation()
