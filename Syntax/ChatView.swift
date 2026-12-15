@@ -70,6 +70,19 @@ struct ChatView: View {
         messages.filter { $0.id != session.replacingMessageId }
     }
 
+    /// Messages de l'utilisateur pas encore partis (file d'attente hors ligne) :
+    /// ce sont les derniers messages « user » de la conversation, sans réponse après eux.
+    private var pendingMessageIDs: Set<UUID> {
+        let count = queue.pending.filter { $0.conversationId == conversationID }.count
+        guard count > 0 else { return [] }
+        var ids = Set<UUID>()
+        for message in messages.reversed() {
+            guard message.role == .user, ids.count < count else { break }
+            ids.insert(message.id)
+        }
+        return ids
+    }
+
     private var title: String {
         conversation?.title ?? "Conversation"
     }
@@ -838,7 +851,8 @@ struct ChatView: View {
     }
 
     private func bubble(_ message: DisplayMessage) -> some View {
-        VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 3) {
+        let isQueued = message.role == .user && pendingMessageIDs.contains(message.id)
+        return VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 3) {
             HStack(alignment: .top) {
                 if message.role == .user { Spacer(minLength: 40) }
 
@@ -855,13 +869,29 @@ struct ChatView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                    if isQueued {
+                        Label("En attente", systemImage: "clock")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 // Seul le message de l'utilisateur est dans une bulle : la réponse de l'IA
                 // et ses lignes d'activité s'affichent directement, sans cadre.
                 .padding(message.role == .user ? 12 : 0)
                 .background {
                     if message.role == .user {
-                        RoundedRectangle(cornerRadius: 16).fill(Theme.accent.opacity(0.30))
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Theme.accent.opacity(isQueued ? 0.12 : 0.30))
+                    }
+                }
+                // Message en attente d'envoi : contour en pointillés.
+                .overlay {
+                    if isQueued {
+                        RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(
+                                Color.orange,
+                                style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                            )
                     }
                 }
 
