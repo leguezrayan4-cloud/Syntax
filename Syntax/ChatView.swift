@@ -851,11 +851,7 @@ struct ChatView: View {
             ThinkingLine(live: true, activity: session.activity, thinking: session.thinking,
                          lines: session.activities, duration: nil)
             if !session.draft.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    MarkdownView(text: session.draft)
-                        .font(AIFont.current.font(size: 16))
-                    BlinkingCursor()
-                }
+                StreamingText(text: session.draft)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1190,6 +1186,20 @@ struct ThinkingLine: View {
             }
         }
         .padding(.leading, 18)
+    }
+}
+
+/// Texte de la réponse en cours d'écriture. Le curseur est un caractère de la phrase
+/// même : il s'affiche juste après le dernier mot écrit, et clignote.
+struct StreamingText: View {
+    let text: String
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.4)) { context in
+            let on = Int(context.date.timeIntervalSinceReferenceDate * 2.5) % 2 == 0
+            MarkdownView(text: on ? text + "▌" : text + " ")
+                .font(AIFont.current.font(size: 16))
+        }
     }
 }
 
