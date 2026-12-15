@@ -113,7 +113,8 @@ final class OfflineQueue: ObservableObject {
         }
         guard !pending.isEmpty else { return }
         let task = Task { [weak self] in
-            await self?.process()
+            guard let self else { return }
+            await self.process()
         }
         flushTask = task
         await task.value
