@@ -27,6 +27,8 @@ struct SyntaxApp: App {
         let store = ConversationStore()
         _store = StateObject(wrappedValue: store)
         sync = SyncService(store: store)
+        // Les modèles installés sur le PC apparaissent dès le lancement.
+        Task { await ModelCatalog.shared.refresh() }
     }
 
     var body: some Scene {

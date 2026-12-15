@@ -43,6 +43,8 @@ private struct CreateGenerationBody: Encodable {
     let requestId: String
     let conversationId: String
     let messages: [APIMessage]
+    /// Modèle Ollama choisi par l'utilisateur ; absent = modèle par défaut du serveur.
+    let model: String?
 }
 
 // Toutes les requêtes passent par SyntaxServerClient (clé, appareil, quotas inclus).
@@ -52,7 +54,7 @@ extension SyntaxServerClient {
     func createGeneration(requestId: String, conversationId: String, messages: [APIMessage]) async throws -> GenerationSnapshot {
         var req = try request(path: "/api/generations", method: "POST")
         req.httpBody = try SyntaxJSON.encoder.encode(
-            CreateGenerationBody(requestId: requestId, conversationId: conversationId, messages: messages)
+            CreateGenerationBody(requestId: requestId, conversationId: conversationId, messages: messages, model: ChosenModel.current)
         )
         return try decodeGeneration(GenerationSnapshot.self, from: try await send(req))
     }

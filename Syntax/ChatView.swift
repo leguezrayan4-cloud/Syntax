@@ -22,6 +22,10 @@ struct ChatView: View {
     @State private var showPhotos = false
     @State private var showFileImporter = false
     @State private var showAttachChoice = false
+    @State private var showModelPicker = false
+    @ObservedObject private var catalog = ModelCatalog.shared
+    @AppStorage(ChosenModel.key) private var chosenModel = ""
+    @AppStorage("aiModel") private var tierRaw = AIModel.free.rawValue
     @State private var showAttachments = false
     @State private var viewing: AttachmentEntry?
     @State private var sharePayload: SharePayload?
@@ -239,6 +243,10 @@ struct ChatView: View {
         }
         .sheet(item: $sharePayload) { payload in
             ShareSheet(items: payload.items)
+        }
+        .sheet(isPresented: $showModelPicker) {
+            ModelPickerSheet(needsVision: needsVision, chosen: $chosenModel, tierRaw: $tierRaw)
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showPrompts) {
             NavigationStack {
@@ -547,6 +555,16 @@ struct ChatView: View {
                         .background(Circle().fill(Color.white.opacity(0.1)))
                 }
 
+                Button {
+                    showModelPicker = true
+                } label: {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 14 * s, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34 * s, height: 34 * s)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
+                }
+
                 if isEditingMessage, let editingId = editingMessageId,
                    messages.contains(where: { $0.id == editingId }) {
                     TextField("Modifier le message", text: $editText, axis: .vertical)
@@ -843,6 +861,19 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Images ou vidéos jointes : seuls les modèles de vision peuvent les lire.
+    private var needsVision: Bool {
+        !pendingImages.isEmpty || pendingFiles.contains { $0.kind == .video }
+    }
+
+    /// La ligne de réflexion n'apparaît que si le modèle a réfléchi ou utilisé un outil.
+    private func hasActivity(_ message: DisplayMessage) -> Bool {
+        if message.thinking != nil { return true }
+        return (message.activities ?? []).contains { line in
+            line.subLines.contains { $0.label.hasPrefix("Outil appelé") }
+        }
+    }
+
     private func activitySection(_ lines: [ActivityLine], live: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(lines) { line in
@@ -860,8 +891,7 @@ struct ChatView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     attachmentsRow(message)
-                    if message.role == .assistant,
-                       message.thinking != nil || !(message.activities ?? []).isEmpty {
+                    if message.role == .assistant, hasActivity(message) {
                         ThinkingLine(live: false, activity: nil, thinking: message.thinking ?? "",
                                      lines: message.activities ?? [], duration: message.thinkingSeconds)
                     }
@@ -1322,9 +1352,9 @@ struct SyntaxTypingAnimation: View {
                 Text("$ ")
                     .foregroundStyle(.secondary)
                 Text(shown)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Theme.gradient)
                 Rectangle()
-                    .fill(Color.primary)
+                    .fill(Theme.accent)
                     .frame(width: size * 0.55, height: size)
                     .opacity(cursorVisible ? 1 : 0)
                     .padding(.leading, 2)
