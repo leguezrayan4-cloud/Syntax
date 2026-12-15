@@ -829,13 +829,15 @@ struct ChatView: View {
     /// Bulle d'activité et de réponse en cours de génération.
     private var liveBubble: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SyntaxTypingAnimation(activity: session.activity)
-            if !session.activities.isEmpty {
-                activitySection(session.activities, live: true)
-            }
+            // Ligne d'état en haut : « Réflexion... » qui s'écrit, dépliable pour voir la réflexion en direct.
+            ThinkingLine(live: true, activity: session.activity, thinking: session.thinking,
+                         lines: session.activities, duration: nil)
             if !session.draft.isEmpty {
-                MarkdownView(text: session.draft)
-                    .font(AIFont.current.font(size: 16))
+                VStack(alignment: .leading, spacing: 0) {
+                    MarkdownView(text: session.draft)
+                        .font(AIFont.current.font(size: 16))
+                    BlinkingCursor()
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -858,8 +860,10 @@ struct ChatView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     attachmentsRow(message)
-                    if let lines = message.activities, !lines.isEmpty {
-                        activitySection(lines)
+                    if message.role == .assistant,
+                       message.thinking != nil || !(message.activities ?? []).isEmpty {
+                        ThinkingLine(live: false, activity: nil, thinking: message.thinking ?? "",
+                                     lines: message.activities ?? [], duration: message.thinkingSeconds)
                     }
                     if !message.text.isEmpty {
                         textContent(message)
@@ -1070,6 +1074,108 @@ struct SyntaxAnimation: View {
     }
 }
 
+/// Ligne d'état de la réponse, en haut du message. Pendant la génération : « Réflexion... »
+/// qui s'écrit en style terminal, avec un spinner. Une fois finie : une ligne discrète
+/// « A réfléchi 4 s · 1 outil utilisé ». Un tap la déplie : réflexion (en direct) et étapes.
+struct ThinkingLine: View {
+    let live: Bool
+    let activity: String?
+    let thinking: String
+    let lines: [ActivityLine]
+    let duration: Double?
+    @State private var expanded = false
+
+    private var toolCount: Int {
+        lines.reduce(0) { total, line in
+            total + line.subLines.filter { $0.label.hasPrefix("Outil appelé") }.count
+        }
+    }
+
+    private var summary: String {
+        var parts: [String] = []
+        if let duration {
+            parts.append("A réfléchi \(max(1, Int(duration.rounded()))) s")
+        } else {
+            parts.append("Activité")
+        }
+        if toolCount > 0 {
+            parts.append(toolCount == 1 ? "1 outil utilisé" : "\(toolCount) outils utilisés")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if live {
+                        SyntaxTypingAnimation(activity: activity, size: 12)
+                        ProgressView()
+                            .scaleEffect(0.5)
+                            .tint(.primary)
+                    } else {
+                        Text(summary)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                detailView
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var detailView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !thinking.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Text(thinking)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id("reasoningEnd")
+                    }
+                    .frame(maxHeight: 160)
+                    .onChange(of: thinking) { _ in
+                        if live {
+                            proxy.scrollTo("reasoningEnd", anchor: .bottom)
+                        }
+                    }
+                }
+            }
+            ForEach(lines) { line in
+                ActivityLineView(line: line, isLive: live && line.id == lines.last?.id)
+            }
+        }
+        .padding(.leading, 18)
+    }
+}
+
+/// Curseur blanc qui clignote pendant l'écriture de la réponse.
+struct BlinkingCursor: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.4)) { context in
+            let on = Int(context.date.timeIntervalSinceReferenceDate * 2.5) % 2 == 0
+            Rectangle()
+                .fill(Color.primary)
+                .frame(width: 8, height: 16)
+                .opacity(on ? 1 : 0)
+        }
+    }
+}
+
 /// Ligne d'activité pliable ; ses sous-lignes apparaissent au dépliage, dans une
 /// zone qui défile (elle suit automatiquement la dernière sous-ligne reçue).
 struct ActivityLineView: View {
@@ -1216,9 +1322,9 @@ struct SyntaxTypingAnimation: View {
                 Text("$ ")
                     .foregroundStyle(.secondary)
                 Text(shown)
-                    .foregroundStyle(Theme.gradient)
+                    .foregroundStyle(Color.primary)
                 Rectangle()
-                    .fill(Theme.accent)
+                    .fill(Color.primary)
                     .frame(width: size * 0.55, height: size)
                     .opacity(cursorVisible ? 1 : 0)
                     .padding(.leading, 2)

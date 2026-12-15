@@ -15,6 +15,9 @@ final class ChatSession: ObservableObject {
     @Published var activity: String?
     /// Lignes d'activité de la génération en cours (pliables, avec sous-lignes).
     @Published var activities: [ActivityLine] = []
+    /// Réflexion du modèle, en direct pendant la génération (ligne dépliable).
+    @Published var thinking = ""
+    private var generationStart: Date? = nil
     /// Dernier message reçu : il reçoit l'effet « réponse terminée » pendant quelques secondes.
     @Published var settledMessageId: UUID?
     /// Message assistant en cours de régénération : masqué jusqu'à la nouvelle réponse.
@@ -98,6 +101,8 @@ final class ChatSession: ObservableObject {
         pendingText = ""
         activity = nil
         activities = []
+        thinking = ""
+        generationStart = Date()
 
         let client = makeClient()
         let requestId = UUID().uuidString
@@ -173,6 +178,8 @@ final class ChatSession: ObservableObject {
             pendingText = ""
             activity = nil
             activities = []
+            thinking = ""
+            generationStart = Date()
             currentID = latest.id
             recordActivity(label: "Reprise de la génération…",
                            detail: "Génération toujours active sur le serveur",
@@ -258,6 +265,8 @@ final class ChatSession: ObservableObject {
                         enqueueText(event.data?.text ?? "")
                     case "activity":
                         recordActivity(label: event.data?.label, detail: event.data?.detail, icon: event.data?.icon)
+                    case "thinking":
+                        thinking += event.data?.text ?? ""
                     default:
                         break
                     }
@@ -292,7 +301,7 @@ final class ChatSession: ObservableObject {
         if pump == nil {
             pump = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 30_000_000)
+                    try? await Task.sleep(nanoseconds: 16_000_000)
                     guard let self else { return }
                     self.releaseText()
                 }
@@ -344,11 +353,15 @@ final class ChatSession: ObservableObject {
             text = streamed
         }
         let lines = activities
+        let reasoning = thinking
+        let duration = generationStart.map { Date().timeIntervalSince($0) }
+        thinking = ""
         draft = ""
         pendingText = ""
 
         if !text.isEmpty || status == "cancelled" {
-            saveAssistant(text: text, activities: lines)
+            saveAssistant(text: text, activities: lines,
+                          thinking: reasoning.isEmpty ? nil : reasoning, duration: duration)
         }
 
         switch status {
@@ -381,7 +394,7 @@ final class ChatSession: ObservableObject {
         return ChatPresence.openConversationID != conversationID
     }
 
-    private func saveAssistant(text: String, activities: [ActivityLine]) {
+    private func saveAssistant(text: String, activities: [ActivityLine], thinking: String? = nil, duration: Double? = nil) {
         guard store.conversation(conversationID)?.deleted != true else { return }
         let lines: [ActivityLine]? = activities.isEmpty ? nil : activities
 
@@ -389,7 +402,8 @@ final class ChatSession: ObservableObject {
             replacingMessageId = nil
             // Une régénération qui ne donne rien ne doit pas effacer l'ancienne réponse.
             guard !text.isEmpty else { return }
-            store.replaceAssistant(target, in: conversationID, text: text, activities: lines)
+            store.replaceAssistant(target, in: conversationID, text: text, activities: lines,
+                                   thinking: thinking, thinkingSeconds: duration)
             markSettled(target)
             return
         }
@@ -399,6 +413,8 @@ final class ChatSession: ObservableObject {
 
         var message = DisplayMessage(role: .assistant, text: text, at: Date())
         message.activities = lines
+        message.thinking = thinking
+        message.thinkingSeconds = duration
         store.append(message, to: conversationID)
         markSettled(message.id)
     }

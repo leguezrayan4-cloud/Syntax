@@ -152,8 +152,12 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
     var files: [AttachedFile]? = nil
     /// Lignes d'activité de l'IA, conservées après la réponse.
     var activities: [ActivityLine]? = nil
+    /// Réflexion du modèle (texte brut), conservée pour la ligne dépliable.
+    var thinking: String? = nil
+    /// Durée de la génération en secondes, pour « A réfléchi 4 s ».
+    var thinkingSeconds: Double? = nil
 
-    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited, files, activities }
+    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited, files, activities, thinking, thinkingSeconds }
 
     init(role: Role, text: String, images: [Data]? = nil, fileName: String? = nil, files: [AttachedFile]? = nil, at: Date = Date()) {
         self.role = role
@@ -175,6 +179,8 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
         edited = (try? c.decode(Bool.self, forKey: .edited)) ?? false
         files = try? c.decode([AttachedFile].self, forKey: .files)
         activities = try? c.decode([ActivityLine].self, forKey: .activities)
+        thinking = try? c.decode(String.self, forKey: .thinking)
+        thinkingSeconds = try? c.decode(Double.self, forKey: .thinkingSeconds)
     }
 }
 
