@@ -8,13 +8,17 @@ extension Notification.Name {
 }
 
 /// Panneau latéral des conversations. Il pousse la conversation vers la droite quand il s'ouvre.
-/// Seules les conversations actives s'affichent (pas les supprimées), épinglées en premier, avec les projets.
+/// Seules les conversations actives s'affichent, épinglées en premier. Toucher un projet l'ouvre
+/// et affiche ses conversations.
 struct ConversationDrawer: View {
     @ObservedObject var store: ConversationStore
     let currentID: String
+    /// Projet ouvert dans le panneau (nil = vue générale).
+    @State private var openedProjectID: String?
 
-    private var active: [Conversation] {
-        store.conversations.filter { !$0.deleted }
+    private var openedProject: Project? {
+        guard let id = openedProjectID else { return nil }
+        return store.projects.first { $0.id == id }
     }
 
     private func ordered(_ list: [Conversation]) -> [Conversation] {
@@ -24,44 +28,72 @@ struct ConversationDrawer: View {
         }
     }
 
-    private var loose: [Conversation] {
-        ordered(active.filter { $0.projectId == nil })
+    private var activeLoose: [Conversation] {
+        ordered(store.conversations.filter { !$0.deleted && $0.projectId == nil })
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button {
-                NotificationCenter.default.post(name: .syntaxNewConversation, object: nil)
-            } label: {
-                Label("Nouvelle conversation", systemImage: "square.and.pencil")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 12)
-                    .padding(.horizontal, 14)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
+            if let project = openedProject {
+                projectHeader(project)
+            } else {
+                Button {
+                    NotificationCenter.default.post(name: .syntaxNewConversation, object: nil)
+                } label: {
+                    Label("Nouvelle conversation", systemImage: "square.and.pencil")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 14)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !store.projects.isEmpty {
-                        sectionTitle("Projets")
-                        ForEach(store.projects) { project in
-                            DisclosureGroup {
-                                ForEach(ordered(store.conversations(in: project).filter { !$0.deleted })) { conversation in
-                                    row(conversation)
-                                }
-                            } label: {
-                                Label(project.name, systemImage: "folder")
-                                    .font(.system(size: 14))
-                            }
-                            .padding(.horizontal, 4)
+                    if let project = openedProject {
+                        let items = ordered(store.conversations(in: project).filter { !$0.deleted })
+                        if items.isEmpty {
+                            Text("Aucune conversation dans ce projet.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
                         }
-                    }
-                    sectionTitle("Conversations")
-                    ForEach(loose) { conversation in
-                        row(conversation)
+                        ForEach(items) { conversation in
+                            row(conversation)
+                        }
+                    } else {
+                        if !store.projects.isEmpty {
+                            sectionTitle("Projets")
+                            ForEach(store.projects) { project in
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.2)) { openedProjectID = project.id }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "folder")
+                                        Text(project.name)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.primary)
+                                    .padding(.vertical, 10)
+                                    .padding(.horizontal, 12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        sectionTitle("Conversations")
+                        ForEach(activeLoose) { conversation in
+                            row(conversation)
+                        }
                     }
                 }
             }
@@ -70,6 +102,25 @@ struct ConversationDrawer: View {
         .frame(width: 300)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Rectangle().fill(.ultraThinMaterial).ignoresSafeArea())
+    }
+
+    private func projectHeader(_ project: Project) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { openedProjectID = nil }
+            } label: {
+                Label("Projets", systemImage: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 4)
+            Text(project.name)
+                .font(.system(size: 15, weight: .bold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(Theme.accent)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
     }
 
     private func sectionTitle(_ text: String) -> some View {

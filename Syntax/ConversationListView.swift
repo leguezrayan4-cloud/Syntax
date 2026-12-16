@@ -17,6 +17,8 @@ struct ConversationListView: View {
     @ObservedObject var store: ConversationStore
     @Binding var tabBarHidden: Bool
     @State private var path: [AppRoute] = []
+    @ObservedObject private var accountSession = AccountSession.shared
+    @State private var showSettings = false
     @State private var renameID: String?
     @State private var newTitle = ""
     @State private var deleteID: String?
@@ -156,7 +158,10 @@ struct ConversationListView: View {
                     }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    bottomBar
+                    VStack(spacing: 8) {
+                        bottomBar
+                        accountRow
+                    }
                 }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
@@ -166,6 +171,16 @@ struct ConversationListView: View {
                                 if !isEditing { selection.removeAll() }
                             }
                             Haptics.play(.navigation)
+                        }
+                    }
+                }
+                .sheet(isPresented: $showSettings) {
+                    if accountSession.isSignedIn {
+                        ProfileView()
+                            .environmentObject(store)
+                    } else {
+                        NavigationStack {
+                            AccountSettingsView()
                         }
                     }
                 }
@@ -380,6 +395,42 @@ struct ConversationListView: View {
     /// Barre du bas : « + Nouveau » hors édition ; « Tout sélectionner » + actions en édition.
     /// Pas de fond ajouté : les boutons gardent uniquement leur dégradé.
     @ViewBuilder
+    /// Ouvre la conversation, puis lance l'action (partager, exporter) une fois la vue en place.
+    private func openAndAct(_ id: String, _ action: String) {
+        path = [.chat(ChatRoute(id: id))]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            NotificationCenter.default.post(
+                name: .syntaxConversationAction,
+                object: nil,
+                userInfo: ["id": id, "action": action]
+            )
+        }
+    }
+
+    /// Ligne du compte, en bas : son initiale, son identifiant. Un appui ouvre les réglages.
+    private var accountRow: some View {
+        let name = accountSession.user?.username ?? accountSession.user?.name ?? "Mon compte"
+        return Button {
+            showSettings = true
+        } label: {
+            HStack(spacing: 10) {
+                AvatarView(avatar: accountSession.user?.avatar, name: name, size: 34)
+                Text(name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "gearshape")
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal)
+    }
+
     private var bottomBar: some View {
         if isEditing {
             VStack(spacing: 10) {
@@ -617,6 +668,32 @@ struct ConversationListView: View {
                 renameID = conversation.id
             } label: {
                 Label(t("common.rename"), systemImage: "pencil")
+            }
+            Menu {
+                ForEach(store.projects.filter { $0.id != conversation.projectId }) { project in
+                    Button(project.name) {
+                        store.addConversations([conversation.id], to: project.id)
+                    }
+                }
+                if conversation.projectId != nil {
+                    Button {
+                        store.removeConversationFromProject(conversation.id)
+                    } label: {
+                        Label("Retirer du projet", systemImage: "folder.badge.minus")
+                    }
+                }
+            } label: {
+                Label("Ajouter à un projet", systemImage: "folder.badge.plus")
+            }
+            Button {
+                openAndAct(conversation.id, "share")
+            } label: {
+                Label("Partager en lecture seule", systemImage: "link")
+            }
+            Button {
+                openAndAct(conversation.id, "export")
+            } label: {
+                Label("Exporter", systemImage: "square.and.arrow.down")
             }
             if !conversation.locked {
             Button(role: .destructive) {

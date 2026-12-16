@@ -37,26 +37,8 @@ struct SyntaxApp: App {
                 Rectangle()
                     .fill(Theme.backgroundGradient)
                     .ignoresSafeArea()
-                TabView(selection: $selectedTab) {
-                    ConversationListView(store: store, tabBarHidden: $tabBarHidden)
-                        .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
-                        .tag(0)
-                    SettingsView()
-                        .environmentObject(store)
-                        .tabItem { Label(t("settings.title"), systemImage: "gearshape") }
-                        .tag(1)
-                }
-                .tint(.orange)
-                // La barre du bas est cachée si l'option est activée ET qu'on est dans une conversation
-                .toolbar(tabBarHidden || bottomBarHidden ? .hidden : .visible, for: .tabBar)
-                .gesture(
-                    DragGesture(minimumDistance: 40)
-                        .onEnded { value in
-                            guard !tabBarHidden else { return }
-                            if value.translation.width < -60 { selectedTab = min(selectedTab + 1, 1) }
-                            if value.translation.width > 60 { selectedTab = max(selectedTab - 1, 0) }
-                        }
-                )
+                ConversationListView(store: store, tabBarHidden: $tabBarHidden)
+                    .tint(.orange)
 
                 ToastOverlay()
 
@@ -81,7 +63,7 @@ struct SyntaxApp: App {
                 }
             }
             .preferredColorScheme(appearance.colorScheme)
-            .modifier(TerminalTheme())
+            // Police normale partout : le style terminal reste sur les lignes d'activité et « Syntax... ».
             .scrollContentBackground(.hidden)
             .animation(.easeOut(duration: 0.4), value: boot.isLoading)
             .onChange(of: account.user) { user in

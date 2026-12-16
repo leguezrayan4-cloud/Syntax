@@ -24,6 +24,8 @@ struct ChatView: View {
     @State private var showAttachChoice = false
     @State private var showModelPicker = false
     @State private var showDrawer = false
+    /// Le clavier était ouvert avant le panneau : on le rouvre à la fermeture.
+    @State private var keyboardWasOpen = false
     @ObservedObject private var catalog = ModelCatalog.shared
     @AppStorage(ChosenModel.key) private var chosenModel = ""
     @AppStorage("aiModel") private var tierRaw = AIModel.free.rawValue
@@ -135,7 +137,10 @@ struct ChatView: View {
                     if showDrawer {
                         Color.clear
                             .contentShape(Rectangle())
-                            .onTapGesture { withAnimation(.easeOut(duration: 0.25)) { showDrawer = false } }
+                            .onTapGesture {
+                                withAnimation(.easeOut(duration: 0.25)) { showDrawer = false }
+                                if keyboardWasOpen { inputFocused = true }
+                            }
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .syntaxConversationAction)) { note in
@@ -185,7 +190,14 @@ struct ChatView: View {
             if !chatLocked {
             ToolbarItem(placement: .topBarLeading) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.25)) { showDrawer.toggle() }
+                    if showDrawer {
+                        withAnimation(.easeOut(duration: 0.25)) { showDrawer = false }
+                        if keyboardWasOpen { inputFocused = true }
+                    } else {
+                        keyboardWasOpen = inputFocused
+                        inputFocused = false
+                        withAnimation(.easeOut(duration: 0.25)) { showDrawer = true }
+                    }
                 } label: {
                     Image(systemName: "sidebar.left")
                 }
@@ -657,29 +669,18 @@ struct ChatView: View {
                         .focused($inputFocused)
                         .lineLimit(1...6)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 40 * s)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.08)))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
-                }
-
-                if !isEditingMessage {
-                    Button {
-                        showModelPicker = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(currentModelLabel)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
+                        .padding(.top, 10)
+                        .padding(.bottom, 38)
+                        .frame(minHeight: 48 * s, alignment: .topLeading)
+                        .frame(maxWidth: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .overlay(alignment: .bottomTrailing) {
+                            if !isEditingMessage {
+                                modelPill
+                                    .padding(8)
+                            }
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.white.opacity(0.1)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
-                    }
                 }
 
                 if !isEditingMessage {
@@ -965,6 +966,27 @@ struct ChatView: View {
         var copy = message
         copy.text = value
         return copy
+    }
+
+    /// Bouton modèle : affiché dans la zone de texte, en bas à droite.
+    private var modelPill: some View {
+        Button {
+            showModelPicker = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(currentModelLabel)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.white.opacity(0.12)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     /// Nom court du modèle affiché dans la pilule (sans la version Ollama).

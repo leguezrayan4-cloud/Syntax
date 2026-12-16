@@ -38,6 +38,8 @@ struct AccountUser: Codable, Equatable {
     let id: String
     let name: String
     let email: String
+    var username: String? = nil
+    var avatar: String? = nil
 }
 
 struct SessionInfo: Decodable, Identifiable {
@@ -117,6 +119,41 @@ final class AccountSession: ObservableObject {
         errorText = nil
     }
 
+    /// Logo du compte (data URL), ou nil pour revenir au logo de base.
+    func setAvatar(_ dataURL: String?) async throws {
+        let data = try await authed("POST", "/api/me/avatar", ["avatar": dataURL ?? ""])
+        let updated = try JSONDecoder().decode(AccountUser.self, from: data)
+        adopt(updated)
+    }
+
+    /// Création de compte par identifiant et mot de passe.
+    func createAccount(username: String, password: String) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let response = try JSONDecoder().decode(AuthResponse.self, from: try await publicPost("/api/auth/register", [
+                "username": username, "password": password
+            ]))
+            adopt(response.user, token: response.token)
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// Connexion par identifiant et mot de passe.
+    func signIn(username: String, password: String) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let response = try JSONDecoder().decode(AuthResponse.self, from: try await publicPost("/api/auth/login", [
+                "username": username, "password": password
+            ]))
+            adopt(response.user, token: response.token)
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
     func register(name: String, email: String, password: String) async {
         busy = true
         defer { busy = false }
@@ -192,24 +229,25 @@ final class AccountSession: ObservableObject {
 struct AccountSettingsView: View {
     @ObservedObject private var session = AccountSession.shared
     @State private var mode = 0
-    @State private var name = ""
-    @State private var email = ""
+    @State private var username = ""
     @State private var password = ""
 
+    private var handle: String {
+        username.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
     private var canSubmit: Bool {
-        let emailOK = email.contains("@")
         if mode == 1 {
-            return emailOK && password.count >= 8 && !name.trimmingCharacters(in: .whitespaces).isEmpty
+            return handle.count >= 3 && password.count >= 8
         }
-        return emailOK && !password.isEmpty
+        return !handle.isEmpty && !password.isEmpty
     }
 
     var body: some View {
         List {
             if let user = session.user, session.isSignedIn {
                 Section {
-                    LabeledContent("Pseudo", value: user.name)
-                    LabeledContent("E-mail", value: user.email)
+                    LabeledContent("Identifiant", value: user.username ?? user.name)
                 } header: {
                     Text("Profil")
                 }
@@ -217,9 +255,6 @@ struct AccountSettingsView: View {
                 Section {
                     NavigationLink(destination: ChangeNameView()) {
                         Label("Modifier le pseudo", systemImage: "person.text.rectangle")
-                    }
-                    NavigationLink(destination: ChangeEmailView()) {
-                        Label("Modifier l'e-mail", systemImage: "envelope")
                     }
                     NavigationLink(destination: ChangePasswordView()) {
                         Label("Modifier le mot de passe", systemImage: "key")
@@ -259,23 +294,23 @@ struct AccountSettingsView: View {
                 }
 
                 Section {
-                    if mode == 1 {
-                        TextField("Pseudo", text: $name)
-                    }
-                    TextField("E-mail", text: $email)
-                        .keyboardType(.emailAddress)
+                    TextField("Identifiant", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("Mot de passe (8 caractères minimum)", text: $password)
+                } footer: {
+                    if mode == 1 {
+                        Text("Identifiant : 3 à 24 caractères, lettres, chiffres, _ . -")
+                    }
                 }
 
                 Section {
                     Button {
                         Task {
                             if mode == 1 {
-                                await session.register(name: name, email: email, password: password)
+                                await session.createAccount(username: handle, password: password)
                             } else {
-                                await session.login(email: email, password: password)
+                                await session.signIn(username: handle, password: password)
                             }
                         }
                     } label: {
@@ -299,7 +334,6 @@ struct AccountSettingsView: View {
     }
 }
 
-/// Formulaire réutilisable : un champ de texte, un bouton, une erreur éventuelle.
 private struct AccountFormError: View {
     let text: String?
     var body: some View {
