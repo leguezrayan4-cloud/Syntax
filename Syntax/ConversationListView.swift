@@ -394,7 +394,6 @@ struct ConversationListView: View {
 
     /// Barre du bas : « + Nouveau » hors édition ; « Tout sélectionner » + actions en édition.
     /// Pas de fond ajouté : les boutons gardent uniquement leur dégradé.
-    @ViewBuilder
     /// Ouvre la conversation, puis lance l'action (partager, exporter) une fois la vue en place.
     private func openAndAct(_ id: String, _ action: String) {
         path = [.chat(ChatRoute(id: id))]
@@ -431,6 +430,7 @@ struct ConversationListView: View {
         .padding(.horizontal)
     }
 
+    @ViewBuilder
     private var bottomBar: some View {
         if isEditing {
             VStack(spacing: 10) {
