@@ -142,7 +142,7 @@ final class ConversationStore: ObservableObject {
 
     /// Remplace le texte d'une réponse existante (régénération ciblée) sans
     /// toucher aux autres messages.
-    func replaceAssistant(_ messageId: UUID, in id: String, text: String, activities: [ActivityLine]?, thinking: String? = nil, thinkingSeconds: Double? = nil) {
+    func replaceAssistant(_ messageId: UUID, in id: String, text: String, activities: [ActivityLine]?, thinking: String? = nil, thinkingSeconds: Double? = nil, segments: [MessageSegment]? = nil) {
         guard let cIndex = conversations.firstIndex(where: { $0.id == id }),
               let mIndex = conversations[cIndex].messages.firstIndex(where: { $0.id == messageId }),
               conversations[cIndex].messages[mIndex].role == .assistant else { return }
@@ -150,6 +150,7 @@ final class ConversationStore: ObservableObject {
         conversations[cIndex].messages[mIndex].activities = activities
         conversations[cIndex].messages[mIndex].thinking = thinking
         conversations[cIndex].messages[mIndex].thinkingSeconds = thinkingSeconds
+        conversations[cIndex].messages[mIndex].segments = segments
         conversations[cIndex].updatedAt = Date()
         conversations[cIndex].lastInteractionAt = Date()
         sortAndSave()

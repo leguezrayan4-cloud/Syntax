@@ -18,6 +18,20 @@ final class ChatSession: ObservableObject {
     /// Réflexion du modèle, en direct pendant la génération (ligne dépliable).
     @Published var thinking = ""
     private var generationStart: Date? = nil
+    /// Morceaux de la réponse en cours, dans l'ordre (texte, activité, texte…).
+    @Published var segments: [MessageSegment] = []
+    /// Vrai après un morceau de texte : la prochaine activité doit démarrer une nouvelle ligne.
+    private var forceNewActivity = false
+
+    /// Ferme le morceau de texte en cours : il devient un morceau à part.
+    private func closeTextSegment() {
+        draft += pendingText
+        pendingText = ""
+        guard !draft.isEmpty else { return }
+        segments.append(.text(draft))
+        draft = ""
+        forceNewActivity = true
+    }
     /// Dernier message reçu : il reçoit l'effet « réponse terminée » pendant quelques secondes.
     @Published var settledMessageId: UUID?
     /// Message assistant en cours de régénération : masqué jusqu'à la nouvelle réponse.
@@ -102,6 +116,8 @@ final class ChatSession: ObservableObject {
         activity = nil
         activities = []
         thinking = ""
+        segments = []
+        forceNewActivity = false
         generationStart = Date()
 
         let client = makeClient()
@@ -179,6 +195,8 @@ final class ChatSession: ObservableObject {
             activity = nil
             activities = []
             thinking = ""
+            segments = []
+            forceNewActivity = false
             generationStart = Date()
             currentID = latest.id
             recordActivity(label: "Reprise de la génération…",
@@ -264,7 +282,14 @@ final class ChatSession: ObservableObject {
                     case "token":
                         enqueueText(event.data?.text ?? "")
                     case "activity":
+                        // Une activité après du texte démarre une nouvelle ligne, à sa place dans la réponse.
+                        closeTextSegment()
+                        let before = activities.count
                         recordActivity(label: event.data?.label, detail: event.data?.detail, icon: event.data?.icon)
+                        forceNewActivity = false
+                        if activities.count > before, let last = activities.last {
+                            segments.append(.activity(last.id))
+                        }
                     case "thinking":
                         thinking += event.data?.text ?? ""
                     default:
@@ -272,6 +297,10 @@ final class ChatSession: ObservableObject {
                     }
                 }
                 if Self.terminalStatuses.contains(page.status) {
+                    // Fin côté serveur : on arrête tout de suite l'affichage « en cours ».
+                    stopPump()
+                    busy = false
+                    activity = nil
                     await finish(client, id: id, status: page.status, fallbackText: nil)
                     return
                 }
@@ -352,6 +381,8 @@ final class ChatSession: ObservableObject {
         } else {
             text = streamed
         }
+        closeTextSegment()
+        let finalSegments = segments
         let lines = activities
         let reasoning = thinking
         let duration = generationStart.map { Date().timeIntervalSince($0) }
@@ -361,7 +392,8 @@ final class ChatSession: ObservableObject {
 
         if !text.isEmpty || status == "cancelled" {
             saveAssistant(text: text, activities: lines,
-                          thinking: reasoning.isEmpty ? nil : reasoning, duration: duration)
+                          thinking: reasoning.isEmpty ? nil : reasoning, duration: duration,
+                          segments: finalSegments)
         }
 
         switch status {
@@ -394,7 +426,7 @@ final class ChatSession: ObservableObject {
         return ChatPresence.openConversationID != conversationID
     }
 
-    private func saveAssistant(text: String, activities: [ActivityLine], thinking: String? = nil, duration: Double? = nil) {
+    private func saveAssistant(text: String, activities: [ActivityLine], thinking: String? = nil, duration: Double? = nil, segments: [MessageSegment]? = nil) {
         guard store.conversation(conversationID)?.deleted != true else { return }
         let lines: [ActivityLine]? = activities.isEmpty ? nil : activities
 
@@ -403,7 +435,7 @@ final class ChatSession: ObservableObject {
             // Une régénération qui ne donne rien ne doit pas effacer l'ancienne réponse.
             guard !text.isEmpty else { return }
             store.replaceAssistant(target, in: conversationID, text: text, activities: lines,
-                                   thinking: thinking, thinkingSeconds: duration)
+                                   thinking: thinking, thinkingSeconds: duration, segments: segments)
             markSettled(target)
             return
         }
@@ -415,6 +447,7 @@ final class ChatSession: ObservableObject {
         message.activities = lines
         message.thinking = thinking
         message.thinkingSeconds = duration
+        message.segments = segments
         store.append(message, to: conversationID)
         markSettled(message.id)
     }
@@ -461,7 +494,7 @@ final class ChatSession: ObservableObject {
 
         activity = label
 
-        if activities.last?.label != label {
+        if forceNewActivity || activities.last?.label != label {
             activities.append(ActivityLine(label: label))
         }
 

@@ -124,6 +124,43 @@ struct ChatView: View {
     }
 
     var body: some View {
+        ZStack(alignment: .leading) {
+            ConversationDrawer(store: store, currentID: conversationID)
+                .opacity(showDrawer ? 1 : 0)
+                .allowsHitTesting(showDrawer)
+            chatBody
+                .offset(x: showDrawer ? 300 : 0)
+                .overlay {
+                    // Toucher la conversation décalée referme le panneau.
+                    if showDrawer {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { withAnimation(.easeOut(duration: 0.25)) { showDrawer = false } }
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .syntaxConversationAction)) { note in
+                    guard let info = note.userInfo,
+                          info["id"] as? String == conversationID,
+                          let action = info["action"] as? String else { return }
+                    switch action {
+                    case "rename":
+                        newTitle = title
+                        showRename = true
+                    case "export":
+                        showExportFormat = true
+                    case "share":
+                        shareReadOnly()
+                    case "delete":
+                        showDelete = true
+                    default:
+                        break
+                    }
+                }
+        }
+        .animation(.easeOut(duration: 0.25), value: showDrawer)
+    }
+
+    private var chatBody: some View {
         VStack(spacing: 0) {
             Group {
                 if messages.isEmpty && !session.busy {
@@ -139,14 +176,6 @@ struct ChatView: View {
         .overlay {
             if chatLocked {
                 chatLockOverlay
-            }
-        }
-        .overlay {
-            if showDrawer {
-                ConversationDrawer(store: store, currentID: conversationID) {
-                    withAnimation(.easeOut(duration: 0.25)) { showDrawer = false }
-                }
-                .transition(.opacity)
             }
         }
         .navigationTitle(chatLocked ? "" : title)
@@ -176,6 +205,18 @@ struct ChatView: View {
                     }
                 }
                 Menu {
+                    Button {
+                        store.togglePin(conversationID)
+                    } label: {
+                        Label(conversation?.pinned == true ? "Désépingler" : "Épingler",
+                              systemImage: conversation?.pinned == true ? "pin.slash" : "pin")
+                    }
+                    Button {
+                        store.toggleLock(conversationID)
+                    } label: {
+                        Label(conversation?.locked == true ? "Déverrouiller la conversation" : "Verrouiller la conversation",
+                              systemImage: conversation?.locked == true ? "lock.open" : "lock")
+                    }
                     Button {
                         newTitle = title
                         showRename = true
@@ -622,14 +663,23 @@ struct ChatView: View {
                         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
                 }
 
-                Button {
-                    showModelPicker = true
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 14 * s, weight: .semibold))
+                if !isEditingMessage {
+                    Button {
+                        showModelPicker = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(currentModelLabel)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                        }
                         .foregroundStyle(.white)
-                        .frame(width: 34 * s, height: 34 * s)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color.white.opacity(0.1)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                    }
                 }
 
                 if !isEditingMessage {
@@ -867,11 +917,60 @@ struct ChatView: View {
             // Ligne d'état en haut : « Réflexion... » qui s'écrit, dépliable pour voir la réflexion en direct.
             ThinkingLine(live: true, activity: session.activity, thinking: session.thinking,
                          lines: session.activities, duration: nil)
+            // Les morceaux déjà écrits, dans l'ordre, avec les lignes d'activité au milieu.
+            ForEach(Array(session.segments.enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .text(let value):
+                    MarkdownView(text: value)
+                        .font(AIFont.current.font(size: 16))
+                case .activity(let id):
+                    if let line = session.activities.first(where: { $0.id == id }) {
+                        ThinkingLine(live: false, activity: nil, thinking: "", lines: [line], duration: nil)
+                    }
+                }
+            }
             if !session.draft.isEmpty {
                 StreamingText(text: session.draft)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Réponse en plusieurs morceaux : texte, activité, texte… dans l'ordre réel.
+    @ViewBuilder
+    private func segmentedContent(_ message: DisplayMessage, _ segments: [MessageSegment]) -> some View {
+        let firstActivity = segments.firstIndex { segment in
+            if case .activity = segment { return true }
+            return false
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                switch segment {
+                case .text(let value):
+                    textContent(textCopy(message, value))
+                case .activity(let id):
+                    if let line = message.activities?.first(where: { $0.id == id }) {
+                        let isFirst = index == firstActivity
+                        ThinkingLine(live: false, activity: nil,
+                                     thinking: isFirst ? (message.thinking ?? "") : "",
+                                     lines: [line],
+                                     duration: isFirst ? message.thinkingSeconds : nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func textCopy(_ message: DisplayMessage, _ value: String) -> DisplayMessage {
+        var copy = message
+        copy.text = value
+        return copy
+    }
+
+    /// Nom court du modèle affiché dans la pilule (sans la version Ollama).
+    private var currentModelLabel: String {
+        let name = ChosenModel.current ?? catalog.defaultModel ?? "Modèle"
+        return name.components(separatedBy: ":").first ?? name
     }
 
     /// Images ou vidéos jointes : seuls les modèles de vision peuvent les lire.
@@ -904,12 +1003,16 @@ struct ChatView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     attachmentsRow(message)
-                    if message.role == .assistant, hasActivity(message) {
-                        ThinkingLine(live: false, activity: nil, thinking: message.thinking ?? "",
-                                     lines: message.activities ?? [], duration: message.thinkingSeconds)
-                    }
-                    if !message.text.isEmpty {
-                        textContent(message)
+                    if let segments = message.segments, message.role == .assistant, !segments.isEmpty {
+                        segmentedContent(message, segments)
+                    } else {
+                        if message.role == .assistant, hasActivity(message) {
+                            ThinkingLine(live: false, activity: nil, thinking: message.thinking ?? "",
+                                         lines: message.activities ?? [], duration: message.thinkingSeconds)
+                        }
+                        if !message.text.isEmpty {
+                            textContent(message)
+                        }
                     }
                     if message.edited {
                         Text("modifié")
@@ -921,6 +1024,11 @@ struct ChatView: View {
                             .font(.caption2)
                             .foregroundStyle(.orange)
                     }
+                    if editingMessageId == message.id {
+                        Label("Modification", systemImage: "pencil")
+                            .font(.caption2)
+                            .foregroundStyle(.blue)
+                    }
                 }
                 // Seul le message de l'utilisateur est dans une bulle : la réponse de l'IA
                 // et ses lignes d'activité s'affichent directement, sans cadre.
@@ -929,6 +1037,12 @@ struct ChatView: View {
                     if message.role == .user {
                         RoundedRectangle(cornerRadius: 16)
                             .fill(Theme.accent.opacity(isQueued ? 0.12 : 0.30))
+                            .overlay {
+                                if editingMessageId == message.id {
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .stroke(Color.blue, lineWidth: 1.5)
+                                }
+                            }
                     }
                 }
                 // Message en attente d'envoi : contour en pointillés.
@@ -1051,7 +1165,7 @@ struct ChatView: View {
     }
 
     private func actionBar(_ message: DisplayMessage) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 8) {
             if !message.text.isEmpty {
                 Button {
                     copy(message.text)
@@ -1086,6 +1200,7 @@ struct ChatView: View {
                 .disabled(session.busy)
             }
         }
+        .buttonStyle(ActionButtonStyle())
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
     }
@@ -1155,9 +1270,6 @@ struct ThinkingLine: View {
                 HStack(spacing: 6) {
                     if live {
                         SyntaxTypingAnimation(activity: activity, size: 12)
-                        ProgressView()
-                            .scaleEffect(0.5)
-                            .tint(.primary)
                     } else {
                         Text(summary)
                             .font(.system(size: 12, design: .monospaced))
@@ -1235,6 +1347,23 @@ struct StreamingText: View {
             MarkdownView(text: on ? text + "▌" : text + " ")
                 .font(AIFont.current.font(size: 16))
         }
+    }
+}
+
+/// Boutons d'action sous les messages : zone de clic généreuse, contour pour les distinguer.
+struct ActionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 40, height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.18 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
     }
 }
 
@@ -1366,9 +1495,9 @@ struct SyntaxTypingAnimation: View {
     private static let word = Array("Syntax...")
     private static let syntaxCharDelay = 0.15
     private static let syntaxHold = 0.5
-    private static let labelCharDelay = 0.04
+    private static let labelCharDelay = 0.1
     /// Pause, une fois l'activité écrite, avant qu'elle recommence.
-    private static let labelPause = 0.6
+    private static let labelPause = 0.8
 
     @State private var appeared = Date()
     @State private var labelStarted = Date()

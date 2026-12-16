@@ -156,8 +156,10 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
     var thinking: String? = nil
     /// Durée de la génération en secondes, pour « A réfléchi 4 s ».
     var thinkingSeconds: Double? = nil
+    /// Morceaux de la réponse, dans l'ordre réel (texte, activité, texte…). nil = ancienne réponse.
+    var segments: [MessageSegment]? = nil
 
-    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited, files, activities, thinking, thinkingSeconds }
+    enum CodingKeys: String, CodingKey { case id, role, text, images, fileName, at, edited, files, activities, thinking, thinkingSeconds, segments }
 
     init(role: Role, text: String, images: [Data]? = nil, fileName: String? = nil, files: [AttachedFile]? = nil, at: Date = Date()) {
         self.role = role
@@ -181,6 +183,7 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
         activities = try? c.decode([ActivityLine].self, forKey: .activities)
         thinking = try? c.decode(String.self, forKey: .thinking)
         thinkingSeconds = try? c.decode(Double.self, forKey: .thinkingSeconds)
+        segments = try? c.decode([MessageSegment].self, forKey: .segments)
     }
 }
 
@@ -313,6 +316,12 @@ enum AppSettings {
 }
 
 /// Une ligne d'activité de l'IA, avec ses sous-lignes pliables.
+/// Morceau d'une réponse : du texte, ou une ligne d'activité (par son identifiant).
+enum MessageSegment: Codable, Equatable {
+    case text(String)
+    case activity(UUID)
+}
+
 struct ActivityLine: Identifiable, Codable, Equatable {
     var id = UUID()
     let label: String
