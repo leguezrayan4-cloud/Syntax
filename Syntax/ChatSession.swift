@@ -22,7 +22,14 @@ final class ChatSession: ObservableObject {
     @Published var segments: [MessageSegment] = []
     /// Vrai après un morceau de texte : la prochaine activité doit démarrer une nouvelle ligne.
     private var forceNewActivity = false
+    /// Vrai pour une étape sans outil : elle s'ajoute à la ligne en cours au lieu d'en créer une.
+    private var mergeNextActivity = false
 
+    /// Vrai si le dernier morceau est du texte : les étapes sans outil qui suivent sont du bruit.
+    private var lastSegmentIsText: Bool {
+        if case .text? = segments.last { return true }
+        return false
+    }
     /// Ferme le morceau de texte en cours : il devient un morceau à part.
     private func closeTextSegment() {
         draft += pendingText
@@ -282,12 +289,23 @@ final class ChatSession: ObservableObject {
                     case "token":
                         enqueueText(event.data?.text ?? "")
                     case "activity":
-                        // Une activité après du texte démarre une nouvelle ligne, à sa place dans la réponse.
-                        closeTextSegment()
+                        let icon = event.data?.icon ?? ""
+                        let isTool = icon == "wrench.and.screwdriver" || icon == "brain"
                         let before = activities.count
-                        recordActivity(label: event.data?.label, detail: event.data?.detail, icon: event.data?.icon)
-                        forceNewActivity = false
-                        if activities.count > before, let last = activities.last {
+                        if isTool {
+                            // Un outil : nouvelle ligne, à sa place dans la réponse (après le texte écrit avant).
+                            closeTextSegment()
+                            recordActivity(label: event.data?.label, detail: event.data?.detail, icon: icon)
+                            forceNewActivity = false
+                        } else if !lastSegmentIsText {
+                            // Étape sans outil (réflexion, analyse…) : elle s'ajoute à la ligne en cours.
+                            mergeNextActivity = true
+                            recordActivity(label: event.data?.label, detail: event.data?.detail, icon: icon)
+                            mergeNextActivity = false
+                        }
+                        // Sinon (étape sans outil après du texte) : bruit, on ne l'affiche pas.
+                        if activities.count > before, let last = activities.last,
+                           segments.last != .activity(last.id) {
                             segments.append(.activity(last.id))
                         }
                     case "thinking":
@@ -484,7 +502,7 @@ final class ChatSession: ObservableObject {
 
         activity = label
 
-        if forceNewActivity || activities.last?.label != label {
+        if forceNewActivity || activities.isEmpty || (!mergeNextActivity && activities.last?.label != label) {
             activities.append(ActivityLine(label: label))
         }
 

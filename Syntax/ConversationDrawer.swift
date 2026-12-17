@@ -18,6 +18,8 @@ struct ConversationDrawer: View {
     /// Projet ouvert dans le panneau (nil = vue générale).
     @State private var openedProjectID: String?
     @State private var showNewProject = false
+    @ObservedObject private var accountSession = AccountSession.shared
+    @State private var showProfile = false
     @State private var newProjectName = ""
 
     private var openedProject: Project? {
@@ -117,6 +119,13 @@ struct ConversationDrawer: View {
                     }
                 }
             }
+            if !fullScreen {
+                accountBottomRow
+            }
+        }
+        .sheet(isPresented: $showProfile) {
+            ProfileView()
+                .environmentObject(store)
         }
         .alert("Nouveau projet", isPresented: $showNewProject) {
             TextField("Nom du projet", text: $newProjectName)
@@ -133,6 +142,29 @@ struct ConversationDrawer: View {
                 .fill(fullScreen ? AnyShapeStyle(Theme.backgroundGradient) : AnyShapeStyle(.ultraThinMaterial))
                 .ignoresSafeArea()
         )
+    }
+
+    /// Ligne du compte en bas du panneau (la même que sur l'accueil) : un appui ouvre le profil et les réglages.
+    private var accountBottomRow: some View {
+        let name = accountSession.user?.username ?? accountSession.user?.name ?? "Mon compte"
+        return Button {
+            showProfile = true
+        } label: {
+            HStack(spacing: 10) {
+                AvatarView(avatar: accountSession.user?.avatar, name: name, size: 34)
+                Text(name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "gearshape")
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
     }
 
     private func projectHeader(_ project: Project) -> some View {
