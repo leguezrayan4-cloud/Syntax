@@ -19,6 +19,7 @@ struct ConversationListView: View {
     @State private var path: [AppRoute] = []
     @ObservedObject private var accountSession = AccountSession.shared
     @State private var showSettings = false
+    @State private var showAppSettings = false
     @State private var renameID: String?
     @State private var newTitle = ""
     @State private var deleteID: String?
@@ -167,6 +168,12 @@ struct ConversationListView: View {
                             }
                             Haptics.play(.navigation)
                         }
+                    }
+                }
+                .sheet(isPresented: $showAppSettings) {
+                    NavigationStack {
+                        SettingsView(onClose: { showAppSettings = false })
+                            .environmentObject(store)
                     }
                 }
                 .sheet(isPresented: $showSettings) {
@@ -409,24 +416,34 @@ struct ConversationListView: View {
     /// Ligne du compte, en bas : son initiale, son identifiant. Un appui ouvre les réglages.
     private var accountRow: some View {
         let name = accountSession.user?.username ?? accountSession.user?.name ?? "Mon compte"
-        return Button {
-            showSettings = true
-        } label: {
-            HStack(spacing: 10) {
-                AvatarView(avatar: accountSession.user?.avatar, name: name, size: 34)
-                Text(name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
+        return HStack(spacing: 10) {
+            Button {
+                showSettings = true
+            } label: {
+                HStack(spacing: 10) {
+                    AvatarView(avatar: accountSession.user?.avatar, name: name, size: 34)
+                    Text(name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                showAppSettings = true
+            } label: {
                 Image(systemName: "gearshape")
                     .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial))
         .padding(.horizontal)
     }
 

@@ -116,6 +116,8 @@ struct SettingsView: View {
 private struct GeneralSettingsView: View {
     @AppStorage("aiModel") private var aiModel = AIModel.free.rawValue
     @AppStorage(AppSettings.memoryScopeKey) private var memoryScope = AppSettings.memoryScopeChat
+    @AppStorage(AppSettings.emojiEnabledKey) private var emojiEnabled = true
+    @AppStorage(AppSettings.emojiLevelKey) private var emojiLevel: Double = 50
     @AppStorage(AppSettings.customInstructionsKey) private var customInstructions = ""
     @AppStorage(L.languageKey) private var language = AppLanguage.french.rawValue
     @State private var showProfileForm = false
@@ -143,6 +145,22 @@ private struct GeneralSettingsView: View {
                 Text(t("settings.ai"))
             } footer: {
                 Text(t("settings.ai.footer") + " Les instructions personnalisées (prénom, nom, âge, autre) sont envoyées à l'IA à chaque message.")
+            }
+
+            Section {
+                Toggle("Emojis dans les réponses", isOn: $emojiEnabled)
+                if emojiEnabled {
+                    Slider(value: $emojiLevel, in: 0...100, step: 10)
+                    HStack {
+                        Text("Aucun")
+                        Spacer()
+                        Text("Beaucoup")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Au milieu par défaut. À gauche, aucun emoji ; à droite, beaucoup.")
             }
 
             Section {

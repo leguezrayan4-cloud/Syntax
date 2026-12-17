@@ -184,11 +184,19 @@ struct ChatView: View {
                 chatLockOverlay
             }
         }
-        .navigationTitle(chatLocked ? "" : title)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if !chatLocked {
+            ToolbarItem(placement: .principal) {
+                Text(chatLocked ? "" : title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 220)
+            }
+
             ToolbarItem(placement: .topBarLeading) {
                 Button {
                     if showDrawer {
@@ -429,7 +437,8 @@ struct ChatView: View {
                 if distance < 40 {
                     autoFollow = true
                     showScrollDown = false
-                } else if distance > 160 {
+                } else {
+                    // Pas tout en bas : la flèche reste visible jusqu'à l'arrivée en bas.
                     showScrollDown = true
                 }
             }
@@ -662,19 +671,23 @@ struct ChatView: View {
                         .background(Capsule().fill(Color.white.opacity(0.08)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
                 } else {
-                    if !isEditingMessage {
-                        modelPill
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if !isEditingMessage {
+                            modelPill
+                                .padding(.leading, 8)
+                                .padding(.bottom, 8)
+                        }
+                        TextField(t("chat.placeholder"), text: $input, axis: .vertical)
+                            .focused($inputFocused)
+                            .lineLimit(1...6)
+                            .padding(.trailing, 14)
+                            .padding(.leading, isEditingMessage ? 14 : 0)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 48 * s, alignment: .leading)
                     }
-                    TextField(t("chat.placeholder"), text: $input, axis: .vertical)
-                        .focused($inputFocused)
-                        .lineLimit(1...6)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                        .padding(.bottom, 10)
-                        .frame(minHeight: 48 * s, alignment: .topLeading)
-                        .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
-                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
                 }
 
@@ -1258,6 +1271,16 @@ struct ThinkingLine: View {
     let lines: [ActivityLine]
     let duration: Double?
     @State private var expanded = false
+
+    init(live: Bool, activity: String?, thinking: String, lines: [ActivityLine], duration: Double?) {
+        self.live = live
+        self.activity = activity
+        self.thinking = thinking
+        self.lines = lines
+        self.duration = duration
+        // Pendant la réflexion : replié. Une fois la réponse donnée : déplié.
+        _expanded = State(initialValue: !live)
+    }
 
     private var toolCount: Int {
         lines.reduce(0) { total, line in

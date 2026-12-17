@@ -53,6 +53,8 @@ struct ProfileView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pickedItem: PhotosPickerItem?
     @State private var errorText: String?
+    @State private var showLogoutConfirm = false
+    @State private var cropImage: UIImage?
 
     private var displayName: String {
         session.user?.name ?? session.user?.username ?? ""
@@ -62,22 +64,22 @@ struct ProfileView: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(spacing: 12) {
-                        AvatarView(avatar: session.user?.avatar, name: displayName, size: 96)
-                        PhotosPicker(selection: $pickedItem, matching: .images) {
-                            Label("Changer le logo", systemImage: "photo")
-                        }
-                        if let avatar = session.user?.avatar, !avatar.isEmpty {
-                            Button(role: .destructive) {
-                                Task { await resetAvatar() }
-                            } label: {
-                                Text("Revenir au logo de base")
-                                    .font(.footnote)
-                            }
+                    AvatarView(avatar: session.user?.avatar, name: displayName, size: 96)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+
+                Section {
+                    PhotosPicker(selection: $pickedItem, matching: .images) {
+                        Label("Importer un logo", systemImage: "photo")
+                    }
+                    if let avatar = session.user?.avatar, !avatar.isEmpty {
+                        Button(role: .destructive) {
+                            Task { await resetAvatar() }
+                        } label: {
+                            Label("Revenir au logo de base", systemImage: "arrow.uturn.backward")
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
                 }
 
                 Section("Compte") {
@@ -109,10 +111,7 @@ struct ProfileView: View {
 
                 Section {
                     Button(role: .destructive) {
-                        Task {
-                            await session.logout()
-                            dismiss()
-                        }
+                        showLogoutConfirm = true
                     } label: {
                         Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
                     }
@@ -136,24 +135,44 @@ struct ProfileView: View {
             .onChange(of: pickedItem) { item in
                 Task { await importPicked(item) }
             }
+            .confirmationDialog("Se déconnecter de Syntax ?", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+                Button("Se déconnecter", role: .destructive) {
+                    Task {
+                        await session.logout()
+                        dismiss()
+                    }
+                }
+                Button("Annuler", role: .cancel) {}
+            }
+            .sheet(isPresented: Binding(get: { cropImage != nil }, set: { if !$0 { cropImage = nil } })) {
+                if let image = cropImage {
+                    AvatarCropView(image: image) { url in
+                        Task { await upload(url) }
+                    }
+                }
+            }
         }
     }
 
     private func importPicked(_ item: PhotosPickerItem?) async {
         guard let item else { return }
         guard let data = try? await item.loadTransferable(type: Data.self),
-              let image = UIImage(data: data),
-              let url = AvatarView.dataURL(from: image) else {
+              let image = UIImage(data: data) else {
             errorText = "Cette image ne peut pas être utilisée."
+            pickedItem = nil
             return
         }
+        pickedItem = nil
+        cropImage = image
+    }
+
+    private func upload(_ url: String) async {
         do {
             try await session.setAvatar(url)
             errorText = nil
         } catch {
             errorText = error.localizedDescription
         }
-        pickedItem = nil
     }
 
     private func resetAvatar() async {
@@ -163,5 +182,103 @@ struct ProfileView: View {
         } catch {
             errorText = error.localizedDescription
         }
+    }
+}
+
+/// Recadrage du logo : aperçu rond, zoom et déplacement. La flèche valide, avec ou sans modification.
+struct AvatarCropView: View {
+    let image: UIImage
+    let onDone: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @GestureState private var pinch: CGFloat = 1
+    @GestureState private var drag: CGSize = .zero
+
+    private let frameSide: CGFloat = 280
+
+    private var total: CGFloat { max(1, zoom * pinch) }
+    private var shown: CGSize {
+        CGSize(width: pan.width + drag.width, height: pan.height + drag.height)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                ZStack {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: frameSide, height: frameSide)
+                        .scaleEffect(total)
+                        .offset(shown)
+                        .frame(width: frameSide, height: frameSide)
+                        .clipShape(Circle())
+                        .contentShape(Circle())
+                        .gesture(
+                            DragGesture()
+                                .updating($drag) { value, state, _ in state = value.translation }
+                                .onEnded { value in
+                                    pan = CGSize(width: pan.width + value.translation.width,
+                                                 height: pan.height + value.translation.height)
+                                }
+                        )
+                        .simultaneousGesture(
+                            MagnificationGesture()
+                                .updating($pinch) { value, state, _ in state = value }
+                                .onEnded { value in zoom = min(max(1, zoom * value), 5) }
+                        )
+                    Circle()
+                        .stroke(Color.white.opacity(0.7), lineWidth: 2)
+                        .frame(width: frameSide, height: frameSide)
+                        .allowsHitTesting(false)
+                }
+                Text("Déplace et zoome pour cadrer ton logo. Tu peux valider sans rien changer.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                Spacer()
+            }
+            .padding(.top, 24)
+            .navigationTitle("Cadrer le logo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        onDone(cropped())
+                        dismiss()
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title2)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Découpe le carré visible et le réduit à 256 px, en JPEG.
+    private func cropped() -> String {
+        let w = image.size.width
+        let h = image.size.height
+        let base = min(w, h)
+        let side = base / total
+        let k = frameSide / base
+        var cx = w / 2 - shown.width / (k * total)
+        var cy = h / 2 - shown.height / (k * total)
+        cx = min(max(cx, side / 2), w - side / 2)
+        cy = min(max(cy, side / 2), h - side / 2)
+        let out: CGFloat = 256
+        let s2 = out / side
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: out, height: out))
+        let result = renderer.image { _ in
+            image.draw(in: CGRect(x: -(cx - side / 2) * s2, y: -(cy - side / 2) * s2,
+                                  width: w * s2, height: h * s2))
+        }
+        guard let jpeg = result.jpegData(compressionQuality: 0.8) else { return "" }
+        return "data:image/jpeg;base64," + jpeg.base64EncodedString()
     }
 }

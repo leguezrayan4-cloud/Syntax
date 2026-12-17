@@ -20,6 +20,7 @@ struct ConversationDrawer: View {
     @State private var showNewProject = false
     @ObservedObject private var accountSession = AccountSession.shared
     @State private var showProfile = false
+    @State private var showAppSettings = false
     @State private var newProjectName = ""
 
     private var openedProject: Project? {
@@ -123,6 +124,12 @@ struct ConversationDrawer: View {
                 accountBottomRow
             }
         }
+        .sheet(isPresented: $showAppSettings) {
+            NavigationStack {
+                SettingsView(onClose: { showAppSettings = false })
+                    .environmentObject(store)
+            }
+        }
         .sheet(isPresented: $showProfile) {
             ProfileView()
                 .environmentObject(store)
@@ -144,27 +151,37 @@ struct ConversationDrawer: View {
         )
     }
 
-    /// Ligne du compte en bas du panneau (la même que sur l'accueil) : un appui ouvre le profil et les réglages.
+    /// Ligne du compte en bas du panneau : le compte ouvre le profil, l'engrenage ouvre les réglages.
     private var accountBottomRow: some View {
         let name = accountSession.user?.username ?? accountSession.user?.name ?? "Mon compte"
-        return Button {
-            showProfile = true
-        } label: {
-            HStack(spacing: 10) {
-                AvatarView(avatar: accountSession.user?.avatar, name: name, size: 34)
-                Text(name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
+        return HStack(spacing: 10) {
+            Button {
+                showProfile = true
+            } label: {
+                HStack(spacing: 10) {
+                    AvatarView(avatar: accountSession.user?.avatar, name: name, size: 34)
+                    Text(name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                showAppSettings = true
+            } label: {
                 Image(systemName: "gearshape")
                     .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.08)))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.08)))
     }
 
     private func projectHeader(_ project: Project) -> some View {

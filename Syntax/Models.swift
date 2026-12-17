@@ -308,6 +308,17 @@ enum AppSettings {
     static let memoryScopeKey = "memoryScope"
     static let memoryScopeChat = "chat"
     static let memoryScopeGlobal = "global"
+    /// Emojis dans les réponses : interrupteur et niveau (0 = aucun, 100 = beaucoup ; 50 par défaut).
+    static let emojiEnabledKey = "emojiEnabled"
+    static let emojiLevelKey = "emojiLevel"
+
+    /// Niveau envoyé au serveur avec chaque génération.
+    static var emojiLevelForRequest: Int {
+        let defaults = UserDefaults.standard
+        let enabled = defaults.object(forKey: emojiEnabledKey) as? Bool ?? true
+        guard enabled else { return 0 }
+        return Int(defaults.object(forKey: emojiLevelKey) as? Double ?? 50)
+    }
     static let textSizeKey = "textSizeOption"
     static let faceIDKey = "faceIDEnabled"
     static let appearanceKey = "appearanceMode"
