@@ -39,6 +39,59 @@ private struct GenerationList: Decodable {
     let list: [GenerationSnapshot]
 }
 
+// Message programmé côté serveur (envoyé à une date/heure ou après la réponse en cours).
+struct ScheduledMessage: Decodable, Identifiable, Equatable {
+    let id: String
+    let conversationId: String
+    let text: String
+    let mode: String            // "at" (date/heure) ou "after" (après la réponse en cours)
+    let sendAt: String?
+    let status: String          // pending, running, sent, failed, cancelled
+    let error: String?
+    let generationId: String?
+    let createdAt: String?
+    let updatedAt: String?
+    let sentAt: String?
+
+    var isActive: Bool { status == "pending" || status == "running" }
+}
+
+private struct ScheduledList: Decodable {
+    let items: [ScheduledMessage]
+}
+
+private struct ScheduledEnvelope: Decodable {
+    let item: ScheduledMessage
+}
+
+private struct CreateScheduledBody: Encodable {
+    let conversationId: String
+    let text: String
+    let mode: String
+    let sendAt: String?
+    let model: String?
+    let memory_scope: String?
+    let emoji_level: Int?
+}
+
+/// Conversion des dates des messages programmés (ISO 8601, avec ou sans millisecondes).
+enum ScheduledDate {
+    static func string(from date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    static func date(from raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: raw) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: raw)
+    }
+}
+
 private struct CreateGenerationBody: Encodable {
     let requestId: String
     let conversationId: String
@@ -84,6 +137,35 @@ extension SyntaxServerClient {
         let encoded = conversationId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let req = try request(path: "/api/generations?conversation=\(encoded)", method: "GET")
         return try decodeGeneration(GenerationList.self, from: try await send(req)).list
+    }
+
+    /// Messages programmés de l'utilisateur (toutes conversations).
+    func scheduledMessages() async throws -> [ScheduledMessage] {
+        let req = try request(path: "/api/scheduled", method: "GET")
+        return try decodeGeneration(ScheduledList.self, from: try await send(req)).items
+    }
+
+    /// Programme un message : `mode = "at"` avec `sendAt`, ou `"after"` pour
+    /// juste après la fin de la réponse en cours.
+    func scheduleMessage(conversationId: String, text: String, mode: String, sendAt: Date?) async throws -> ScheduledMessage {
+        var req = try request(path: "/api/scheduled", method: "POST")
+        let body = CreateScheduledBody(
+            conversationId: conversationId,
+            text: text,
+            mode: mode,
+            sendAt: sendAt.map { ScheduledDate.string(from: $0) },
+            model: ChosenModel.current,
+            memory_scope: UserDefaults.standard.string(forKey: AppSettings.memoryScopeKey),
+            emoji_level: AppSettings.emojiLevelForRequest
+        )
+        req.httpBody = try SyntaxJSON.encoder.encode(body)
+        return try decodeGeneration(ScheduledEnvelope.self, from: try await send(req)).item
+    }
+
+    /// Annule un message programmé encore en attente.
+    func cancelScheduled(id: String) async throws -> ScheduledMessage {
+        let req = try request(path: "/api/scheduled/\(id)", method: "DELETE")
+        return try decodeGeneration(ScheduledEnvelope.self, from: try await send(req)).item
     }
 
     private func decodeGeneration<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {

@@ -117,6 +117,16 @@ struct ConversationDrawer: View {
                         ForEach(activeLoose) { conversation in
                             row(conversation)
                         }
+                        if !store.trash.isEmpty {
+                            sectionTitle("Corbeille")
+                            Text("Conservée 30 jours")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            ForEach(store.trash) { conversation in
+                                trashRow(conversation)
+                            }
+                        }
                     }
                 }
             }
@@ -245,6 +255,47 @@ struct ConversationDrawer: View {
         .buttonStyle(.plain)
         .contextMenu { actions(for: conversation) }
     }
+
+    /// Ligne de la corbeille : titre, date de suppression et bouton « Restaurer ».
+    private func trashRow(_ conversation: Conversation) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(conversation.title)
+                    .lineLimit(1)
+                Text("Supprimée le \(Self.trashDateFormatter.string(from: conversation.deletedAt ?? conversation.updatedAt))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                store.restore(conversation.id)
+                ToastCenter.shared.show(.success, "Conversation restaurée")
+            } label: {
+                Text("Restaurer")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.system(size: 14))
+        .foregroundStyle(.primary)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+    }
+
+    private static let trashDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
 
     /// Mêmes options que le menu « … » du chat, quel que soit l'endroit où l'on appuie.
     @ViewBuilder

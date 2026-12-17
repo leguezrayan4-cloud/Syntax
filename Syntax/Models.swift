@@ -193,8 +193,9 @@ struct DisplayMessage: Identifiable, Codable, Equatable {
 // `deleted` est un tombstone : au lieu de supprimer localement et de faire
 // disparaître la conversation du prochain envoi au serveur (ce qui la
 // ressusciterait sur les autres appareils), on marque `deleted = true` avec
-// un `updatedAt` récent. Le serveur la retire alors de partout, puis purge
-// le tombstone après 30 jours.
+// un `updatedAt` récent et une date `deletedAt`. Les messages sont conservés
+// 30 jours dans la corbeille (restaurables), puis purgés définitivement côté
+// serveur et côté app.
 // `pinned` épingle la conversation en haut ; `autoTitleDone` empêche l'IA de
 // renommer une conversation que l'utilisateur a déjà renommée.
 struct Conversation: Identifiable, Codable, Equatable {
@@ -203,6 +204,9 @@ struct Conversation: Identifiable, Codable, Equatable {
     var messages: [DisplayMessage] = []
     var updatedAt: Date = Date()
     var deleted: Bool = false
+    /// Date d'entrée dans la corbeille : la conversation et ses messages sont
+    /// conservés 30 jours, puis purgés. nil quand la conversation est active.
+    var deletedAt: Date? = nil
     var pinned: Bool = false
     var autoTitleDone: Bool = false
     var projectId: String? = nil
@@ -211,7 +215,7 @@ struct Conversation: Identifiable, Codable, Equatable {
     /// Conversation verrouillée : Face ID demandé avant de l'ouvrir.
     var locked: Bool = false
 
-    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, pinned, autoTitleDone, projectId, lastInteractionAt, locked }
+    enum CodingKeys: String, CodingKey { case id, title, messages, updatedAt, deleted, deletedAt, pinned, autoTitleDone, projectId, lastInteractionAt, locked }
 
     init(
         id: String = UUID().uuidString,
@@ -220,13 +224,15 @@ struct Conversation: Identifiable, Codable, Equatable {
         updatedAt: Date = Date(),
         deleted: Bool = false,
         pinned: Bool = false,
-        autoTitleDone: Bool = false
+        autoTitleDone: Bool = false,
+        deletedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
         self.messages = messages
         self.updatedAt = updatedAt
         self.deleted = deleted
+        self.deletedAt = deleted ? (deletedAt ?? updatedAt) : nil
         self.pinned = pinned
         self.autoTitleDone = autoTitleDone
     }
@@ -238,6 +244,13 @@ struct Conversation: Identifiable, Codable, Equatable {
         messages = (try? c.decode([DisplayMessage].self, forKey: .messages)) ?? []
         updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? Date()
         deleted = (try? c.decode(Bool.self, forKey: .deleted)) ?? false
+        deletedAt = try? c.decode(Date.self, forKey: .deletedAt)
+        if !deleted {
+            deletedAt = nil
+        } else if deletedAt == nil {
+            // Ancien tombstone sans date de suppression : `updatedAt` la datait.
+            deletedAt = updatedAt
+        }
         pinned = (try? c.decode(Bool.self, forKey: .pinned)) ?? false
         autoTitleDone = (try? c.decode(Bool.self, forKey: .autoTitleDone)) ?? false
         projectId = try? c.decode(String.self, forKey: .projectId)

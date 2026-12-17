@@ -10,6 +10,8 @@ final class ChatSession: ObservableObject {
     @Published var busy = false
     @Published var errorText: String?
     @Published var quota: Quota?
+    /// Messages programmés de cette conversation (rafraîchis par l'écran).
+    @Published var scheduled: [ScheduledMessage] = []
     /// Texte affiché pendant la génération (libéré progressivement, cf. releaseText).
     @Published var draft = ""
     @Published var activity: String?
@@ -173,14 +175,18 @@ final class ChatSession: ObservableObject {
 
     /// Modifie un message utilisateur puis renvoie la conversation à l'IA :
     /// les réponses qui suivaient sont retirées et remplacées par une nouvelle.
+    /// La modification et la troncature sont atomiques (une seule sauvegarde,
+    /// un seul envoi au serveur) : l'ancienne version et ses réponses ne
+    /// partent jamais.
     func editAndResend(messageId: UUID, text: String) async {
-        guard !busy, let conversation = store.conversation(conversationID),
-              let index = conversation.messages.firstIndex(where: { $0.id == messageId }),
-              conversation.messages[index].role == .user else { return }
-        store.editMessage(conversationId: conversationID, messageId: messageId, newText: text)
-        store.truncate(conversationID, after: index)
+        guard !busy,
+              let history = store.applyEditAndResend(
+                conversationId: conversationID,
+                messageId: messageId,
+                newText: text
+              ) else { return }
         replacingMessageId = nil
-        await dispatch(history: history())
+        await dispatch(history: history)
     }
 
     /// Reprend l'affichage d'une génération active, ou récupère la réponse
@@ -263,6 +269,42 @@ final class ChatSession: ObservableObject {
     func refreshQuota() async {
         if let newQuota = try? await makeClient().quota() {
             quota = newQuota
+        }
+    }
+
+    // MARK: - Messages programmés
+
+    /// Relit les messages programmés du serveur (ceux de cette conversation).
+    func loadScheduled() async {
+        guard ServerCredentials.isConfigured else { return }
+        if let items = try? await makeClient().scheduledMessages() {
+            scheduled = items.filter { $0.conversationId == conversationID }
+        }
+    }
+
+    /// Programme un message à une date/heure choisie (`mode = "at"`) ou juste
+    /// après la fin de la réponse en cours (`mode = "after"`).
+    @discardableResult
+    func schedule(text: String, mode: String, sendAt: Date?) async throws -> ScheduledMessage {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let item = try await makeClient().scheduleMessage(
+            conversationId: conversationID,
+            text: clean,
+            mode: mode,
+            sendAt: mode == "at" ? sendAt : nil
+        )
+        scheduled.removeAll { $0.id == item.id }
+        scheduled.insert(item, at: 0)
+        return item
+    }
+
+    /// Annule un message programmé qui n'est pas encore parti.
+    func cancelScheduled(_ id: String) async throws {
+        let item = try await makeClient().cancelScheduled(id: id)
+        if let index = scheduled.firstIndex(where: { $0.id == id }) {
+            scheduled[index] = item
+        } else {
+            scheduled.insert(item, at: 0)
         }
     }
 

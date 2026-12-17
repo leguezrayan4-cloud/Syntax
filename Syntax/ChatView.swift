@@ -24,6 +24,9 @@ struct ChatView: View {
     @State private var showAttachChoice = false
     @State private var showModelPicker = false
     @State private var showDrawer = false
+    @State private var showScheduleSheet = false
+    @State private var scheduleText = ""
+    @State private var showScheduled = false
     /// Le clavier était ouvert avant le panneau : on le rouvre à la fermeture.
     @State private var keyboardWasOpen = false
     @ObservedObject private var catalog = ModelCatalog.shared
@@ -101,6 +104,18 @@ struct ChatView: View {
 
     private var isEditingMessage: Bool {
         editingMessageId != nil
+    }
+
+    /// Le message saisi peut être programmé (texte seul, sans pièce jointe).
+    private var canScheduleInput: Bool {
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && pendingImages.isEmpty
+            && pendingFiles.isEmpty
+            && !speech.isRecording
+    }
+
+    private var activeScheduledCount: Int {
+        session.scheduled.filter { $0.isActive }.count
     }
 
     /// Tous les fichiers joints de la conversation, pour la liste et la visionneuse.
@@ -225,6 +240,22 @@ struct ChatView: View {
                         Image(systemName: "paperclip")
                     }
                 }
+                Button {
+                    inputFocused = false
+                    showScheduled = true
+                    Task { await session.loadScheduled() }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "calendar.badge.clock")
+                        if activeScheduledCount > 0 {
+                            Circle()
+                                .fill(Theme.accent)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 3, y: -3)
+                        }
+                    }
+                }
+                .accessibilityLabel("Messages programmés")
                 Menu {
                     Button {
                         store.togglePin(conversationID)
@@ -297,6 +328,7 @@ struct ChatView: View {
             }
             Task {
                 await session.resumeIfNeeded()
+                await session.loadScheduled()
                 if let prompt = initialPrompt, !didAutoSend, !session.busy {
                     didAutoSend = true
                     await session.send(prompt)
@@ -309,7 +341,10 @@ struct ChatView: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
-                Task { await session.resumeIfNeeded() }
+                Task {
+                    await session.resumeIfNeeded()
+                    await session.loadScheduled()
+                }
             }
         }
         .sheet(item: $shareLink) { payload in
@@ -329,6 +364,18 @@ struct ChatView: View {
                     showPrompts = false
                 })
             }
+        }
+        .sheet(isPresented: $showScheduleSheet) {
+            ScheduleMessageSheet(session: session, text: scheduleText) {
+                input = ""
+                ToastCenter.shared.show(.success, "Message programmé")
+                Haptics.play(.success)
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showScheduled) {
+            ScheduledMessagesSheet(session: session)
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showAttachments) {
             AttachmentsSheet(entries: attachmentEntries)
@@ -680,10 +727,28 @@ struct ChatView: View {
                         TextField(t("chat.placeholder"), text: $input, axis: .vertical)
                             .focused($inputFocused)
                             .lineLimit(1...6)
-                            .padding(.trailing, 14)
+                            .padding(.trailing, canScheduleInput ? 2 : 14)
                             .padding(.leading, isEditingMessage ? 14 : 0)
                             .padding(.vertical, 10)
                             .frame(minHeight: 48 * s, alignment: .leading)
+                        if canScheduleInput {
+                            // Programme le texte saisi (date/heure ou après la réponse en cours).
+                            Button {
+                                scheduleText = input
+                                inputFocused = false
+                                showScheduleSheet = true
+                            } label: {
+                                Image(systemName: "calendar.badge.clock")
+                                    .font(.system(size: 14 * s, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 30 * s, height: 30 * s)
+                                    .background(Circle().fill(Color.white.opacity(0.1)))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 8)
+                            .padding(.bottom, 9)
+                            .accessibilityLabel("Programmer le message")
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
@@ -1617,4 +1682,219 @@ struct SettleGlow: ViewModifier {
                 withAnimation(.easeOut(duration: 1.4)) { glow = 0 }
             }
     }
+}
+
+/// Feuille de programmation d'un message : à une date/heure choisie, ou juste
+/// après la fin de la réponse en cours.
+private struct ScheduleMessageSheet: View {
+    @ObservedObject var session: ChatSession
+    let text: String
+    let onScheduled: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var mode = "at"
+    @State private var date = Date().addingTimeInterval(3600)
+    @State private var sending = false
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Message") {
+                    Text(text)
+                        .font(.system(size: 15))
+                        .lineLimit(5)
+                }
+                Section("Quand envoyer") {
+                    Picker("Quand", selection: $mode) {
+                        Text("À une date").tag("at")
+                        Text("Après la réponse").tag("after")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if mode == "at" {
+                        DatePicker(
+                            "Date et heure",
+                            selection: $date,
+                            in: Date()...Date.distantFuture,
+                            displayedComponents: [.date, .hourAndMinute]
+                        )
+                    } else {
+                        Text("Le message partira juste après la fin de la réponse en cours (ou tout de suite s'il n'y en a pas).")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let errorText {
+                    Section {
+                        Text(errorText)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Section {
+                    Button {
+                        schedule()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if sending {
+                                ProgressView()
+                            } else {
+                                Text("Programmer")
+                                    .fontWeight(.semibold)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(sending)
+                }
+            }
+            .navigationTitle("Programmer le message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func schedule() {
+        guard !sending else { return }
+        sending = true
+        errorText = nil
+        let modeToSend = mode
+        let sendAt = mode == "at" ? date : nil
+        Task { @MainActor in
+            do {
+                _ = try await session.schedule(text: text, mode: modeToSend, sendAt: sendAt)
+                sending = false
+                onScheduled()
+                dismiss()
+            } catch {
+                sending = false
+                errorText = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Liste des messages programmés de la conversation, avec annulation.
+private struct ScheduledMessagesSheet: View {
+    @ObservedObject var session: ChatSession
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var cancellingId: String?
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if session.scheduled.isEmpty {
+                    Text("Aucun message programmé.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(session.scheduled) { item in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: item.status == "sent" ? "checkmark.circle.fill" : "clock")
+                                .foregroundStyle(item.isActive ? Theme.accent : Color.secondary)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.text)
+                                    .font(.system(size: 15))
+                                    .lineLimit(3)
+                                Text(subtitle(for: item))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let error = item.error, item.status == "failed" {
+                                    Text(error)
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if item.isActive {
+                                Button(cancellingId == item.id ? "…" : "Annuler") {
+                                    cancel(item)
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.red)
+                                .buttonStyle(.plain)
+                                .disabled(cancellingId != nil)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                if let errorText {
+                    Text(errorText)
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .navigationTitle("Messages programmés")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+            }
+            .task {
+                await session.loadScheduled()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    await session.loadScheduled()
+                }
+            }
+        }
+    }
+
+    private func subtitle(for item: ScheduledMessage) -> String {
+        switch item.status {
+        case "sent":
+            if let sent = ScheduledDate.date(from: item.sentAt) {
+                return "Envoyé le \(Self.dateFormatter.string(from: sent))"
+            }
+            return "Envoyé"
+        case "failed":
+            return "Échec"
+        case "cancelled":
+            return "Annulé"
+        case "running":
+            return item.mode == "after" ? "Après la réponse en cours…" : "Envoi en cours…"
+        default:
+            if item.mode == "after" { return "Après la réponse en cours" }
+            if let when = ScheduledDate.date(from: item.sendAt) {
+                return "Prévu le \(Self.dateFormatter.string(from: when))"
+            }
+            return "En attente"
+        }
+    }
+
+    private func cancel(_ item: ScheduledMessage) {
+        guard cancellingId == nil else { return }
+        cancellingId = item.id
+        errorText = nil
+        Task { @MainActor in
+            do {
+                _ = try await session.cancelScheduled(item.id)
+                cancellingId = nil
+                Haptics.play(.warning)
+                ToastCenter.shared.show(.info, "Message programmé annulé")
+            } catch {
+                cancellingId = nil
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
 }

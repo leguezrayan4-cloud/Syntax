@@ -43,6 +43,37 @@ final class ConversationStore: ObservableObject {
     /// Conversations visibles (les tombstones ne s'affichent jamais).
     var visible: [Conversation] { conversations.filter { !$0.deleted } }
 
+    /// Conversations dans la corbeille (les plus récemment supprimées d'abord).
+    var trash: [Conversation] {
+        conversations
+            .filter { $0.deleted }
+            .sorted { ($0.deletedAt ?? $0.updatedAt) > ($1.deletedAt ?? $1.updatedAt) }
+    }
+
+    /// Durée de conservation dans la corbeille avant purge définitive.
+    private static let trashRetention: TimeInterval = 30 * 24 * 60 * 60
+
+    /// Retire les conversations de la corbeille depuis plus de 30 jours.
+    private static func purged(_ list: [Conversation]) -> [Conversation] {
+        let cutoff = Date().addingTimeInterval(-trashRetention)
+        return list.filter { conversation in
+            guard conversation.deleted else { return true }
+            return (conversation.deletedAt ?? conversation.updatedAt) >= cutoff
+        }
+    }
+
+    /// Date d'`updatedAt` strictement postérieure à la précédente (à la seconde,
+    /// précision du format ISO 8601 encodé) : la dernière mutation gagne toujours
+    /// à la fusion, même pour deux actions faites dans la même seconde.
+    @discardableResult
+    private func touch(_ index: Int, now: Date = Date()) -> Date {
+        let previous = conversations[index].updatedAt.timeIntervalSince1970.rounded(.down)
+        let current = now.timeIntervalSince1970.rounded(.down)
+        let next = Date(timeIntervalSince1970: max(current, previous + 1))
+        conversations[index].updatedAt = next
+        return next
+    }
+
     func conversation(_ id: String) -> Conversation? {
         conversations.first { $0.id == id }
     }
@@ -74,9 +105,10 @@ final class ConversationStore: ObservableObject {
 
     func append(_ message: DisplayMessage, to id: String) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let now = Date()
         conversations[index].messages.append(message)
-        conversations[index].updatedAt = Date()
-        conversations[index].lastInteractionAt = Date()  // remise à zéro du timer
+        _ = touch(index, now: now)
+        conversations[index].lastInteractionAt = now  // remise à zéro du timer
         let userCount = conversations[index].messages.filter { $0.role == .user }.count
         if message.role == .user, userCount == 1, !conversations[index].autoTitleDone {
             conversations[index].title = Self.title(from: message.text)
@@ -90,7 +122,7 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }),
               conversations[index].messages.last?.role == .assistant else { return }
         conversations[index].messages.removeLast()
-        conversations[index].updatedAt = Date()
+        _ = touch(index)
         sortAndSave()
         Task { await push() }
     }
@@ -98,7 +130,7 @@ final class ConversationStore: ObservableObject {
     func togglePin(_ id: String) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].pinned.toggle()
-        conversations[index].updatedAt = Date()
+        _ = touch(index)
         // lastInteractionAt n'est PAS modifié : l'épinglage ne remet pas le timer à zéro
         sortAndSave()
         Haptics.play(.importantAction)
@@ -112,7 +144,7 @@ final class ConversationStore: ObservableObject {
               !conversations[index].autoTitleDone else { return }
         conversations[index].title = String(clean.prefix(60))
         conversations[index].autoTitleDone = true
-        conversations[index].updatedAt = Date()
+        _ = touch(index)
         sortAndSave()
         Task { await push() }
     }
@@ -122,7 +154,7 @@ final class ConversationStore: ObservableObject {
         guard !clean.isEmpty, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].title = clean
         conversations[index].autoTitleDone = true
-        conversations[index].updatedAt = Date()
+        _ = touch(index)
         save()
         Task { await push() }
     }
@@ -132,12 +164,35 @@ final class ConversationStore: ObservableObject {
         guard let cIndex = conversations.firstIndex(where: { $0.id == conversationId }),
               let mIndex = conversations[cIndex].messages.firstIndex(where: { $0.id == messageId }),
               conversations[cIndex].messages[mIndex].role == .user else { return }
+        let now = Date()
         conversations[cIndex].messages[mIndex].text = newText
         conversations[cIndex].messages[mIndex].edited = true
-        conversations[cIndex].updatedAt = Date()
-        conversations[cIndex].lastInteractionAt = Date()
+        _ = touch(cIndex, now: now)
+        conversations[cIndex].lastInteractionAt = now
         sortAndSave()
         Task { await push() }
+    }
+
+    /// Modifie un message et retire tout ce qui suit en une seule mutation :
+    /// une seule sauvegarde et un seul envoi au serveur, pour qu'aucun état
+    /// intermédiaire (ancienne version ou ancienne réponse) ne parte. Renvoie
+    /// l'historique à jour à transmettre à l'IA, ou nil si le message est introuvable.
+    func applyEditAndResend(conversationId: String, messageId: UUID, newText: String) -> [DisplayMessage]? {
+        guard let cIndex = conversations.firstIndex(where: { $0.id == conversationId }),
+              let mIndex = conversations[cIndex].messages.firstIndex(where: { $0.id == messageId }),
+              conversations[cIndex].messages[mIndex].role == .user else { return nil }
+        let now = Date()
+        conversations[cIndex].messages[mIndex].text = newText
+        conversations[cIndex].messages[mIndex].edited = true
+        if conversations[cIndex].messages.count > mIndex + 1 {
+            conversations[cIndex].messages.removeSubrange((mIndex + 1)...)
+        }
+        _ = touch(cIndex, now: now)
+        conversations[cIndex].lastInteractionAt = now
+        let history = conversations[cIndex].messages
+        sortAndSave()
+        Task { await push() }
+        return history
     }
 
     /// Remplace le texte d'une réponse existante (régénération ciblée) sans
@@ -151,23 +206,31 @@ final class ConversationStore: ObservableObject {
         conversations[cIndex].messages[mIndex].thinking = thinking
         conversations[cIndex].messages[mIndex].thinkingSeconds = thinkingSeconds
         conversations[cIndex].messages[mIndex].segments = segments
-        conversations[cIndex].updatedAt = Date()
-        conversations[cIndex].lastInteractionAt = Date()
+        let now = Date()
+        _ = touch(cIndex, now: now)
+        conversations[cIndex].lastInteractionAt = now
         sortAndSave()
         Task { await push() }
     }
 
-    /// Supprime une ou plusieurs conversations. Pose un tombstone localement
-    /// (masqué immédiatement de l'UI via `visible`) et propage au serveur.
+    /// Supprime une ou plusieurs conversations : elles partent dans la corbeille
+    /// pendant 30 jours (`deletedAt`), avec leurs messages pour pouvoir être
+    /// restaurées. Masquées immédiatement de l'UI via `visible` et propagées au serveur.
     /// Si une génération est en cours, on demande son arrêt côté serveur.
     func delete(_ ids: Set<String>, cancelGenerations: [String] = []) {
         guard !ids.isEmpty else { return }
         let now = Date()
-        for index in conversations.indices where ids.contains(conversations[index].id) {
+        var changed = false
+        for index in conversations.indices
+        where ids.contains(conversations[index].id) && !conversations[index].deleted {
             conversations[index].deleted = true
-            conversations[index].updatedAt = now
-            conversations[index].messages = [] // on ne garde pas le contenu supprimé sur le serveur
+            conversations[index].deletedAt = now
+            // Les messages sont conservés pour la restauration ; `deletedAt`
+            // fixe le début des 30 jours de conservation.
+            _ = touch(index, now: now)
+            changed = true
         }
+        guard changed else { return }
         save()
         Task { await push() }
 
@@ -178,6 +241,18 @@ final class ConversationStore: ObservableObject {
     }
 
     func delete(_ id: String) { delete([id]) }
+
+    /// Sort une conversation de la corbeille : elle redevient visible avec ses messages.
+    func restore(_ id: String) {
+        guard let index = conversations.firstIndex(where: { $0.id == id }),
+              conversations[index].deleted else { return }
+        conversations[index].deleted = false
+        conversations[index].deletedAt = nil
+        _ = touch(index)
+        sortAndSave()
+        Haptics.play(.success)
+        Task { await push() }
+    }
 
     /// Demande l'arrêt d'une génération en cours pour une conversation donnée.
     private func cancelGenerationForConversation(_ conversationId: String) async {
@@ -202,7 +277,7 @@ final class ConversationStore: ObservableObject {
         guard let index = conversations.firstIndex(where: { $0.id == id }),
               conversations[index].messages.count > messageIndex + 1 else { return }
         conversations[index].messages.removeSubrange((messageIndex + 1)...)
-        conversations[index].updatedAt = Date()
+        _ = touch(index)
         sortAndSave()
         Task { await push() }
     }
@@ -210,7 +285,7 @@ final class ConversationStore: ObservableObject {
     func toggleLock(_ id: String) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].locked.toggle()
-        conversations[index].updatedAt = Date()
+        _ = touch(index)
         sortAndSave()
         Task { await push() }
     }
@@ -225,7 +300,7 @@ final class ConversationStore: ObservableObject {
                 byId[remote.id] = remote
             }
         }
-        conversations = Self.ordered(Array(byId.values))
+        conversations = Self.ordered(Self.purged(Array(byId.values)))
         var projectById = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
         for project in incomingProjects where projectById[project.id] == nil {
             projectById[project.id] = project
@@ -255,6 +330,7 @@ final class ConversationStore: ObservableObject {
         } else {
             for index in conversations.indices where conversations[index].projectId == id {
                 conversations[index].projectId = nil
+                _ = touch(index)
             }
         }
         projects.removeAll { $0.id == id }
@@ -281,6 +357,7 @@ final class ConversationStore: ObservableObject {
         for cid in conversationIds {
             if let index = conversations.firstIndex(where: { $0.id == cid }) {
                 conversations[index].projectId = projectId
+                _ = touch(index)
             }
         }
         sortAndSave()
@@ -290,6 +367,7 @@ final class ConversationStore: ObservableObject {
     func removeConversationFromProject(_ conversationId: String) {
         guard let index = conversations.firstIndex(where: { $0.id == conversationId }) else { return }
         conversations[index].projectId = nil
+        _ = touch(index)
         sortAndSave()
         Task { await push() }
     }
@@ -404,14 +482,16 @@ final class ConversationStore: ObservableObject {
         var byId = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
         for remoteConv in remote {
             if let local = byId[remoteConv.id] {
-                if remoteConv.updatedAt >= local.updatedAt {
+                // Strictement plus récent : à date égale, l'état local (dernière
+                // mutation édited/tronquée) n'est jamais écrasé par un ancien état serveur.
+                if remoteConv.updatedAt > local.updatedAt {
                     byId[remoteConv.id] = remoteConv
                 }
             } else {
                 byId[remoteConv.id] = remoteConv
             }
         }
-        conversations = Self.ordered(Array(byId.values))
+        conversations = Self.ordered(Self.purged(Array(byId.values)))
         save()
     }
 
@@ -435,7 +515,9 @@ final class ConversationStore: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? SyntaxJSON.decoder.decode([Conversation].self, from: data) else { return }
-        conversations = Self.ordered(decoded)
+        let live = Self.purged(decoded)
+        conversations = Self.ordered(live)
+        if live.count != decoded.count { save() }
     }
 
     private func save() {
