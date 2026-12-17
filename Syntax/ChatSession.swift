@@ -402,9 +402,6 @@ final class ChatSession: ObservableObject {
             Haptics.play(.warning)
         case "done":
             Haptics.play(.success)
-            if shouldNotify {
-                NotificationPrefs.notifyIfEnabled(kind: .reply, title: "Syntax a répondu", body: text)
-            }
             ToastCenter.shared.show(.success, "Réponse reçue")
             Task { [weak self] in await self?.generateTitleIfNeeded(client) }
         case "cancelled":
@@ -419,13 +416,6 @@ final class ChatSession: ObservableObject {
 
     /// Enregistre la réponse : remplace la réponse ciblée si c'est une régénération,
     /// sinon ajoute un nouveau message.
-    /// Vrai seulement si l'utilisateur ne regarde pas déjà cette conversation
-    /// et qu'elle n'a pas été supprimée entre-temps.
-    private var shouldNotify: Bool {
-        guard let conversation = store.conversation(conversationID), !conversation.deleted else { return false }
-        return ChatPresence.openConversationID != conversationID
-    }
-
     private func saveAssistant(text: String, activities: [ActivityLine], thinking: String? = nil, duration: Double? = nil, segments: [MessageSegment]? = nil) {
         guard store.conversation(conversationID)?.deleted != true else { return }
         let lines: [ActivityLine]? = activities.isEmpty ? nil : activities
@@ -535,9 +525,6 @@ final class ChatSession: ObservableObject {
         let message = error.errorDescription ?? "Erreur inconnue."
         errorText = message
         Haptics.play(.error)
-        if shouldNotify {
-            NotificationPrefs.notifyIfEnabled(kind: .error, title: "Syntax n'a pas pu répondre", body: message)
-        }
         ToastCenter.shared.show(.error, message)
     }
 

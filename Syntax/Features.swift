@@ -123,14 +123,6 @@ enum InputSize {
     static func scale() -> CGFloat { 1.2 }
 }
 
-// MARK: - Présence à l'écran (notifications)
-
-/// Conversation actuellement affichée à l'écran. Sert à ne pas notifier
-/// l'utilisateur d'une réponse qu'il est en train de lire.
-enum ChatPresence {
-    static var openConversationID: String?
-}
-
 // MARK: - Verrou par conversation
 
 enum ChatLock {

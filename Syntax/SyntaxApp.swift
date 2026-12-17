@@ -20,7 +20,6 @@ struct SyntaxApp: App {
     }
 
     init() {
-        Notifier.setup()
         // Listes et formulaires transparents : le dégradé de l'app reste visible derrière.
         UICollectionView.appearance().backgroundColor = .clear
         UITableView.appearance().backgroundColor = .clear
@@ -81,7 +80,6 @@ struct SyntaxApp: App {
             .dynamicTypeSize((TextSizeOption(rawValue: textSizeOption) ?? .system).range)
             .environmentObject(store)
             .onAppear {
-                Notifier.requestPermission()
                 sync.start()
                 // Face ID : le verrou ne s'applique qu'au lancement de l'app.
                 lock.lockIfNeeded()
@@ -103,10 +101,6 @@ struct SyntaxApp: App {
                         await OfflineQueue.shared.flush(store: store)
                     }
                 }
-            }
-            .onChange(of: selectedTab) { tab in
-                // Dans les réglages, on ne considère plus la conversation comme lue.
-                if tab != 0 { ChatPresence.openConversationID = nil }
             }
         }
     }

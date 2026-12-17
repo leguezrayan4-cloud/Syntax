@@ -118,9 +118,6 @@ private struct GeneralSettingsView: View {
     @AppStorage(AppSettings.memoryScopeKey) private var memoryScope = AppSettings.memoryScopeChat
     @AppStorage(AppSettings.customInstructionsKey) private var customInstructions = ""
     @AppStorage(L.languageKey) private var language = AppLanguage.french.rawValue
-    @AppStorage(NotificationPrefs.masterKey) private var notificationsEnabled = true
-    @AppStorage(NotificationPrefs.replyKey) private var notifyOnReply = true
-    @AppStorage(NotificationPrefs.errorKey) private var notifyOnError = true
     @State private var showProfileForm = false
 
     var body: some View {
@@ -163,20 +160,6 @@ private struct GeneralSettingsView: View {
                 Text(t("settings.language"))
             }
 
-            Section {
-                Toggle(t("settings.notifications.master"), isOn: $notificationsEnabled)
-                    .onChange(of: notificationsEnabled) { enabled in
-                        if enabled { Notifier.requestPermission() }
-                    }
-                Toggle(t("settings.notifications.reply"), isOn: $notifyOnReply)
-                    .disabled(!notificationsEnabled)
-                Toggle(t("settings.notifications.error"), isOn: $notifyOnError)
-                    .disabled(!notificationsEnabled)
-            } header: {
-                Text(t("settings.notifications"))
-            } footer: {
-                Text("Pas de notification pour la conversation que tu es en train de lire.")
-            }
         }
         .navigationTitle("Général")
         .navigationBarTitleDisplayMode(.inline)

@@ -283,7 +283,6 @@ struct ChatView: View {
         }
         .onAppear {
             tabBarHidden = true
-            ChatPresence.openConversationID = conversationID
             if conversation?.locked == true {
                 chatLocked = true
                 Task { await unlockChat() }
@@ -297,9 +296,6 @@ struct ChatView: View {
             }
         }
         .onDisappear {
-            if ChatPresence.openConversationID == conversationID {
-                ChatPresence.openConversationID = nil
-            }
             speech.stop()
             Speaker.stop()
         }
