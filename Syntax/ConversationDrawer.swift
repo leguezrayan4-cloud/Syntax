@@ -17,6 +17,8 @@ struct ConversationDrawer: View {
     var fullScreen: Bool = false
     /// Projet ouvert dans le panneau (nil = vue générale).
     @State private var openedProjectID: String?
+    @State private var showNewProject = false
+    @State private var newProjectName = ""
 
     private var openedProject: Project? {
         guard let id = openedProjectID else { return nil }
@@ -43,6 +45,22 @@ struct ConversationDrawer: View {
                     NotificationCenter.default.post(name: .syntaxNewConversation, object: nil)
                 } label: {
                     Label("Nouvelle conversation", systemImage: "square.and.pencil")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 14)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if openedProject == nil {
+                Button {
+                    newProjectName = ""
+                    showNewProject = true
+                } label: {
+                    Label("Nouveau projet", systemImage: "folder.badge.plus")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,6 +117,14 @@ struct ConversationDrawer: View {
                     }
                 }
             }
+        }
+        .alert("Nouveau projet", isPresented: $showNewProject) {
+            TextField("Nom du projet", text: $newProjectName)
+            Button("Créer") {
+                let name = newProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { store.createProject(name: name) }
+            }
+            Button("Annuler", role: .cancel) {}
         }
         .padding(16)
         .frame(maxWidth: fullScreen ? CGFloat.infinity : CGFloat(300), maxHeight: .infinity, alignment: .top)

@@ -183,6 +183,7 @@ struct ChatView: View {
                 chatLockOverlay
             }
         }
+        .navigationBarBackButtonHidden(true)
         .navigationTitle(chatLocked ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -665,22 +666,20 @@ struct ChatView: View {
                         .background(Capsule().fill(Color.white.opacity(0.08)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
                 } else {
+                    if !isEditingMessage {
+                        modelPill
+                    }
                     TextField(t("chat.placeholder"), text: $input, axis: .vertical)
                         .focused($inputFocused)
                         .lineLimit(1...6)
                         .padding(.horizontal, 14)
                         .padding(.top, 10)
-                        .padding(.bottom, 38)
+                        .padding(.bottom, 10)
                         .frame(minHeight: 48 * s, alignment: .topLeading)
                         .frame(maxWidth: .infinity)
                         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
                         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
-                        .overlay(alignment: .bottomTrailing) {
-                            if !isEditingMessage {
-                                modelPill
-                                    .padding(8)
-                            }
-                        }
+
                 }
 
                 if !isEditingMessage {
@@ -1271,17 +1270,12 @@ struct ThinkingLine: View {
         }
     }
 
+    /// Une seule ligne : « A réfléchi N s » pour la réflexion finie, sinon le nom de l'étape.
     private var summary: String {
-        var parts: [String] = []
         if let duration {
-            parts.append("A réfléchi \(max(1, Int(duration.rounded()))) s")
-        } else {
-            parts.append("Activité")
+            return "A réfléchi \(max(1, Int(duration.rounded()))) s"
         }
-        if toolCount > 0 {
-            parts.append(toolCount == 1 ? "1 outil utilisé" : "\(toolCount) outils utilisés")
-        }
-        return parts.joined(separator: " · ")
+        return lines.first?.label ?? "Activité"
     }
 
     var body: some View {
