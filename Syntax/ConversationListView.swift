@@ -139,7 +139,10 @@ struct ConversationListView: View {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .syntaxOpenConversation)) { note in
                     guard let id = note.object as? String else { return }
-                    withAnimation { path = [.chat(ChatRoute(id: id))] }
+                    path = []
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        path = [.chat(ChatRoute(id: id))]
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .syntaxNewConversation)) { _ in
                     openNewConversation()

@@ -127,9 +127,6 @@ struct ChatView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            ConversationDrawer(store: store, currentID: conversationID)
-                .opacity(showDrawer ? 1 : 0)
-                .allowsHitTesting(showDrawer)
             chatBody
                 .offset(x: showDrawer ? 300 : 0)
                 .overlay {
@@ -161,6 +158,10 @@ struct ChatView: View {
                         break
                     }
                 }
+            ConversationDrawer(store: store, currentID: conversationID)
+                .zIndex(1)
+                .opacity(showDrawer ? 1 : 0)
+                .allowsHitTesting(showDrawer)
         }
         .animation(.easeOut(duration: 0.25), value: showDrawer)
     }
@@ -183,7 +184,6 @@ struct ChatView: View {
                 chatLockOverlay
             }
         }
-        .navigationBarBackButtonHidden(true)
         .navigationTitle(chatLocked ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -919,10 +919,9 @@ struct ChatView: View {
                 case .text(let value):
                     MarkdownView(text: value)
                         .font(AIFont.current.font(size: 16))
-                case .activity(let id):
-                    if let line = session.activities.first(where: { $0.id == id }) {
-                        ThinkingLine(live: false, activity: nil, thinking: "", lines: [line], duration: nil)
-                    }
+                case .activity:
+                    // Pendant la réflexion, les étapes sont dans la grande ligne du haut (ses enfants).
+                    EmptyView()
                 }
             }
             if !session.draft.isEmpty {
