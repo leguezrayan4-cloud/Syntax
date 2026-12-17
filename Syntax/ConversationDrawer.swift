@@ -13,6 +13,8 @@ extension Notification.Name {
 struct ConversationDrawer: View {
     @ObservedObject var store: ConversationStore
     let currentID: String
+    /// Plein écran : utilisé comme écran d'accueil quand aucune conversation n'est ouverte.
+    var fullScreen: Bool = false
     /// Projet ouvert dans le panneau (nil = vue générale).
     @State private var openedProjectID: String?
 
@@ -99,9 +101,12 @@ struct ConversationDrawer: View {
             }
         }
         .padding(16)
-        .frame(width: 300)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Rectangle().fill(.ultraThinMaterial).ignoresSafeArea())
+        .frame(maxWidth: fullScreen ? CGFloat.infinity : CGFloat(300), maxHeight: .infinity, alignment: .top)
+        .background(
+            Rectangle()
+                .fill(fullScreen ? AnyShapeStyle(Theme.backgroundGradient) : AnyShapeStyle(.ultraThinMaterial))
+                .ignoresSafeArea()
+        )
     }
 
     private func projectHeader(_ project: Project) -> some View {

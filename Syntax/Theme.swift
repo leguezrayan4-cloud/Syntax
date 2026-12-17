@@ -12,9 +12,9 @@ enum Theme {
     /// Arrière-plan de l'app : le dégradé orange, assombri vers le bas.
     static let backgroundGradient = LinearGradient(
         colors: [
-            Color(red: 0.42, green: 0.19, blue: 0.02),
-            Color(red: 0.16, green: 0.09, blue: 0.04),
-            Color(red: 0.06, green: 0.06, blue: 0.08)
+            Color(red: 0.11, green: 0.11, blue: 0.12),
+            Color(red: 0.08, green: 0.08, blue: 0.09),
+            Color(red: 0.05, green: 0.05, blue: 0.06)
         ],
         startPoint: .top, endPoint: .bottom
     )

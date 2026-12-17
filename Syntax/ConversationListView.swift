@@ -113,11 +113,6 @@ struct ConversationListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             conversationList
-                .searchable(
-                    text: $searchText,
-                    placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: t("list.search")
-                )
                 .navigationTitle(t("list.title"))
                 .task {
                     // Actualisation directe : on relit le serveur toutes les 20 s tant que la liste est ouverte.
@@ -158,10 +153,7 @@ struct ConversationListView: View {
                     }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    VStack(spacing: 8) {
-                        bottomBar
-                        accountRow
-                    }
+                    accountRow
                 }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
@@ -286,7 +278,12 @@ struct ConversationListView: View {
             && store.unassignedConversations.isEmpty
     }
 
+    /// Accueil : le panneau plein écran (liste, projets). Remplace l'ancienne liste.
     private var conversationList: some View {
+        ConversationDrawer(store: store, currentID: "", fullScreen: true)
+    }
+
+    private var legacyConversationList: some View {
         List(selection: isEditing ? $selection : .constant(Set<String>())) {
             if !isCompletelyEmpty {
                 projectsSection
