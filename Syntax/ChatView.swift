@@ -4,6 +4,9 @@ struct Message: Identifiable {
     let id = UUID()
     let role: String   // "user" ou "assistant"
     var text: String
+    var reasoning: String = ""       // texte de réflexion de l'IA
+    var reasoningDone = false        // true dès que la réponse commence
+    var reasoningExpanded = false    // ligne « Réflexion » dépliée ?
 }
 
 @MainActor
@@ -22,11 +25,16 @@ final class ChatViewModel: ObservableObject {
         messages.append(Message(role: "assistant", text: ""))
         isWriting = true
 
-        // Historique envoyé au serveur (sans la bulle vide de l'IA)
+        // Historique envoyé au serveur (sans la ligne vide de l'IA)
         let history: [[String: String]] = messages.dropLast().map {
             ["role": $0.role, "content": $0.text]
         }
         Task { await stream(history: history) }
+    }
+
+    func toggleReasoning(_ id: UUID) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].reasoningExpanded.toggle()
     }
 
     private func stream(history: [[String: String]]) async {
@@ -48,15 +56,23 @@ final class ChatViewModel: ObservableObject {
 
             for try await line in bytes.lines {
                 guard let data = line.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-                if let token = obj["t"] as? String, !messages.isEmpty {
-                    messages[messages.count - 1].text += token
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      !messages.isEmpty else { continue }
+                let last = messages.count - 1
+
+                if let r = obj["r"] as? String {
+                    messages[last].reasoning += r
+                }
+                if let t = obj["t"] as? String {
+                    messages[last].reasoningDone = true
+                    messages[last].text += t
                 }
                 if let err = obj["error"] as? String {
                     throw NSError(domain: "Syntax", code: 2,
                                   userInfo: [NSLocalizedDescriptionKey: err])
                 }
             }
+            if !messages.isEmpty { messages[messages.count - 1].reasoningDone = true }
         } catch {
             errorText = error.localizedDescription
             if messages.last?.role == "assistant", messages.last?.text.isEmpty == true {
@@ -69,19 +85,32 @@ final class ChatViewModel: ObservableObject {
 struct ChatView: View {
     @StateObject private var vm = ChatViewModel()
     @State private var showSettings = false
+    @AppStorage("aiFont") private var aiFontRaw = AIFont.nunito.rawValue
+
+    private var aiFont: AIFont {
+        AIFont(rawValue: aiFontRaw) ?? .nunito
+    }
 
     var body: some View {
-        NavigationView {
+        ZStack {
+            Term.background.ignoresSafeArea()
             VStack(spacing: 0) {
+                header
+
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
+                        LazyVStack(alignment: .leading, spacing: 18) {
                             ForEach(vm.messages) { msg in
-                                MessageBubble(message: msg)
-                                    .id(msg.id)
+                                MessageView(
+                                    message: msg,
+                                    aiFont: aiFont,
+                                    showCursor: vm.isWriting && msg.id == vm.messages.last?.id,
+                                    onToggleReasoning: { vm.toggleReasoning(msg.id) }
+                                )
+                                .id(msg.id)
                             }
                         }
-                        .padding()
+                        .padding(16)
                     }
                     .onChange(of: vm.messages.last?.text) { _ in
                         if let id = vm.messages.last?.id {
@@ -91,64 +120,171 @@ struct ChatView: View {
                 }
 
                 if let err = vm.errorText {
-                    Text(err)
-                        .font(.footnote)
+                    Text("! \(err)")
+                        .font(Term.mono(13))
                         .foregroundColor(.red)
-                        .padding(.horizontal)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
                 }
 
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Écris à Syntax…", text: $vm.input, axis: .vertical)
-                        .lineLimit(1...5)
-                        .textFieldStyle(.roundedBorder)
-                    Button {
-                        vm.send()
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 30))
-                    }
-                    .disabled(vm.isWriting || vm.input.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                .padding()
-            }
-            .navigationTitle("Syntax")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
+                inputBar
             }
         }
-        .navigationViewStyle(.stack)
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Circle()
+                .fill(Term.ok)
+                .frame(width: 8, height: 8)
+            Text("syntax ~ ia")
+                .font(Term.mono(15))
+                .foregroundColor(Term.text)
+            Spacer()
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .foregroundColor(Term.muted)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Term.panel)
+        .overlay(Rectangle().fill(Term.border).frame(height: 1), alignment: .bottom)
+    }
+
+    private var inputBar: some View {
+        let empty = vm.input.trimmingCharacters(in: .whitespaces).isEmpty
+        return HStack(alignment: .bottom, spacing: 10) {
+            Text("$")
+                .font(Term.mono(16))
+                .foregroundColor(Term.accent)
+                .padding(.bottom, 8)
+            TextField("écris un message…", text: $vm.input, axis: .vertical)
+                .font(Term.mono(15))
+                .foregroundColor(Term.text)
+                .lineLimit(1...5)
+                .padding(.vertical, 6)
+            Button {
+                vm.send()
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(Term.background)
+                    .frame(width: 30, height: 30)
+                    .background(Term.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .disabled(vm.isWriting || empty)
+            .opacity(vm.isWriting || empty ? 0.4 : 1)
+        }
+        .padding(12)
+        .background(Term.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Term.border, lineWidth: 1))
+        .padding(12)
     }
 }
 
-struct MessageBubble: View {
+/// Un message façon terminal : l'utilisateur en « $ », Syntax en « syntax › ».
+struct MessageView: View {
     let message: Message
-    @AppStorage("aiFont") private var aiFontRaw = AIFont.nunito.rawValue
-
-    private var aiFont: AIFont {
-        AIFont(rawValue: aiFontRaw) ?? .nunito
-    }
+    let aiFont: AIFont
+    let showCursor: Bool
+    let onToggleReasoning: () -> Void
 
     var body: some View {
-        HStack {
-            if message.role == "user" { Spacer(minLength: 40) }
-            Text(message.text.isEmpty ? "…" : message.text)
-                .font(message.role == "assistant" ? aiFont.font(size: 17) : .body)
-                .textSelection(.enabled)
-                .padding(12)
-                .background(message.role == "user" ? Color.blue : Color(.secondarySystemBackground))
-                .foregroundColor(message.role == "user" ? .white : .primary)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            if message.role == "assistant" { Spacer(minLength: 40) }
+        if message.role == "user" {
+            HStack(alignment: .top, spacing: 8) {
+                Text("$")
+                    .font(Term.mono(15))
+                    .foregroundColor(Term.accent)
+                Text(message.text)
+                    .font(Term.mono(15))
+                    .foregroundColor(Term.text)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("syntax ›")
+                    .font(Term.mono(12))
+                    .foregroundColor(Term.ok)
+
+                if !message.reasoning.isEmpty {
+                    ReasoningLine(
+                        done: message.reasoningDone,
+                        expanded: message.reasoningExpanded,
+                        text: message.reasoning,
+                        onTap: onToggleReasoning
+                    )
+                }
+
+                if !message.text.isEmpty || message.reasoning.isEmpty {
+                    Text((message.text.isEmpty ? "…" : message.text) + (showCursor ? " ▌" : ""))
+                        .font(aiFont.font(size: 17))
+                        .foregroundColor(Term.text)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+}
+
+/// Ligne d'activité « Réflexion » : en cours, puis terminée, dépliable pour lire le texte.
+struct ReasoningLine: View {
+    let done: Bool
+    let expanded: Bool
+    let text: String
+    let onTap: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: onTap) {
+                HStack(spacing: 8) {
+                    if done {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(Term.ok)
+                    } else {
+                        ProgressView()
+                            .scaleEffect(0.7)
+                            .tint(Term.accent)
+                    }
+                    Text(done ? "Réflexion" : "Réflexion…")
+                        .font(Term.mono(13))
+                        .foregroundColor(Term.text)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Term.muted)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Term.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Term.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                Text(text)
+                    .font(Term.mono(12))
+                    .foregroundColor(Term.muted)
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Term.panel.opacity(0.6))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        Rectangle().fill(Term.accent.opacity(0.6)).frame(width: 2),
+                        alignment: .leading
+                    )
+            }
         }
     }
 }

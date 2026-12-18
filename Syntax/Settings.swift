@@ -48,47 +48,63 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationView {
-            Form {
-                Section {
+        ZStack {
+            Term.background.ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("$ settings")
+                        .font(Term.mono(18))
+                        .foregroundColor(Term.accent)
+                    Spacer()
+                    Button("OK") { dismiss() }
+                        .font(Term.mono(16))
+                        .foregroundColor(Term.accent)
+                }
+
+                Text("// police des réponses de Syntax")
+                    .font(Term.mono(13))
+                    .foregroundColor(Term.muted)
+
+                VStack(spacing: 0) {
                     ForEach(AIFont.allCases) { option in
                         Button {
                             aiFontRaw = option.rawValue
                         } label: {
-                            HStack {
+                            HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(option.title)
-                                        .foregroundColor(.primary)
+                                        .font(Term.mono(14))
+                                        .foregroundColor(Term.text)
                                     Text(option.subtitle)
-                                        .font(.footnote)
-                                        .foregroundColor(.secondary)
-                                    Text("Bonjour, je suis Syntax.")
+                                        .font(Term.mono(12))
+                                        .foregroundColor(Term.muted)
+                                    Text("Salut, c'est Syntax. Tu veux quoi ?")
                                         .font(option.font(size: 17))
-                                        .foregroundColor(.primary)
-                                        .padding(.top, 2)
+                                        .foregroundColor(Term.text)
+                                        .padding(.top, 4)
                                 }
                                 Spacer()
                                 if option == selected {
                                     Image(systemName: "checkmark")
-                                        .foregroundColor(.accentColor)
+                                        .foregroundColor(Term.ok)
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if option != AIFont.allCases.last {
+                            Rectangle().fill(Term.border).frame(height: 1)
                         }
                     }
-                } header: {
-                    Text("Police des réponses de l'IA")
-                } footer: {
-                    Text("Ton texte reste dans la police du système. Seules les réponses de Syntax changent.")
                 }
+                .background(Term.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Term.border, lineWidth: 1))
+
+                Spacer()
             }
-            .navigationTitle("Réglages")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("OK") { dismiss() }
-                }
-            }
+            .padding()
         }
+        .preferredColorScheme(.dark)
     }
 }

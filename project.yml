@@ -16,9 +16,10 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Syntax
-        CFBundleShortVersionString: "0.3"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.5"
+        CFBundleVersion: "4"
         UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
         UIAppFonts:
           - Nunito-Regular.ttf
           - RobotoSlab-Regular.ttf
