@@ -85,11 +85,6 @@ struct ProfileView: View {
                 Section("Compte") {
                     LabeledContent("Identifiant", value: session.user?.username ?? "—")
                     NavigationLink {
-                        ChangeNameView()
-                    } label: {
-                        LabeledContent("Pseudo", value: displayName)
-                    }
-                    NavigationLink {
                         ChangePasswordView()
                     } label: {
                         Label("Modifier le mot de passe", systemImage: "key")

@@ -242,6 +242,12 @@ final class ConversationStore: ObservableObject {
 
     func delete(_ id: String) { delete([id]) }
 
+    /// Supprime définitivement une conversation de la corbeille.
+    func deleteForever(_ id: String) {
+        conversations.removeAll { $0.id == id && $0.deleted }
+        save()
+    }
+
     /// Sort une conversation de la corbeille : elle redevient visible avec ses messages.
     func restore(_ id: String) {
         guard let index = conversations.firstIndex(where: { $0.id == id }),
@@ -411,8 +417,8 @@ final class ConversationStore: ObservableObject {
         accountAction { try await $0.setMemberRole(projectId: projectId, userId: userId, role: role) }
     }
 
-    func createInvitation(projectId: String, role: String) async throws -> String {
-        try await client().createInvitation(projectId: projectId, role: role)
+    func createInvitation(projectId: String, role: String, hours: Double = 72) async throws -> String {
+        try await client().createInvitation(projectId: projectId, role: role, hours: hours)
     }
 
     /// Rejoindre un projet avec un code d'invitation, puis relire les données.

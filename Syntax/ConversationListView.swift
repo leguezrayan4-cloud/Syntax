@@ -159,17 +159,7 @@ struct ConversationListView: View {
                 .safeAreaInset(edge: .bottom) {
                     accountRow
                 }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(isEditing ? t("list.done") : t("list.edit")) {
-                            withAnimation {
-                                isEditing.toggle()
-                                if !isEditing { selection.removeAll() }
-                            }
-                            Haptics.play(.navigation)
-                        }
-                    }
-                }
+
                 .sheet(isPresented: $showAppSettings) {
                     NavigationStack {
                         SettingsView(onClose: { showAppSettings = false })

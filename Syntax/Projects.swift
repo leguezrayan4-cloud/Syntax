@@ -26,6 +26,8 @@ struct ProjectDetailView: View {
     @State private var renameText = ""
     @State private var showDelete = false
     @State private var inviteRole = "reader"
+    /// Durée de l'invitation en heures (0 = jamais).
+    @State private var inviteHours: Double = 72
     @State private var inviteCode: String?
     @State private var inviteError: String?
 
@@ -292,6 +294,14 @@ struct ProjectDetailView: View {
 
     private func inviteSection(for project: Project) -> some View {
         Section {
+            Picker("Expiration du lien", selection: $inviteHours) {
+                Text("10 minutes").tag(1.0 / 6.0)
+                Text("1 heure").tag(1.0)
+                Text("24 heures").tag(24.0)
+                Text("48 heures").tag(48.0)
+                Text("72 heures").tag(72.0)
+                Text("Jamais").tag(0.0)
+            }
             Picker("Rôle de la personne", selection: $inviteRole) {
                 if project.role == "owner" {
                     Text("Administrateur").tag("admin")
@@ -303,7 +313,7 @@ struct ProjectDetailView: View {
             Button {
                 Task {
                     do {
-                        inviteCode = try await store.createInvitation(projectId: projectId, role: inviteRole)
+                        inviteCode = try await store.createInvitation(projectId: projectId, role: inviteRole, hours: inviteHours)
                         inviteError = nil
                     } catch {
                         inviteError = error.localizedDescription

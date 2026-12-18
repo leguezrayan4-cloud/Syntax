@@ -44,9 +44,9 @@ extension SyntaxServerClient {
         _ = try await send(req)
     }
 
-    func createInvitation(projectId: String, role: String) async throws -> String {
+    func createInvitation(projectId: String, role: String, hours: Double = 72) async throws -> String {
         var req = try request(path: "/api/projects/\(projectId)/invitations", method: "POST")
-        req.httpBody = try JSONEncoder().encode(InvitationBody(role: role, hours: 72))
+        req.httpBody = try JSONEncoder().encode(InvitationBody(role: role, hours: hours))
         let data = try await send(req)
         guard let answer = try? JSONDecoder().decode(InvitationAnswer.self, from: data) else {
             throw SyntaxServerError.decoding
@@ -76,7 +76,7 @@ private struct ProjectSyncBody: Encodable {
 
 private struct InvitationBody: Encodable {
     let role: String
-    let hours: Int
+    let hours: Double
 }
 
 private struct InvitationAnswer: Decodable {

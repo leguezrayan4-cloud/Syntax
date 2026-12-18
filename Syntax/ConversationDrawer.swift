@@ -280,6 +280,17 @@ struct ConversationDrawer: View {
                     .background(Capsule().fill(Color.white.opacity(0.1)))
             }
             .buttonStyle(.plain)
+            Button(role: .destructive) {
+                store.deleteForever(conversation.id)
+                ToastCenter.shared.show(.success, "Conversation supprimée définitivement")
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+            }
+            .buttonStyle(.plain)
         }
         .font(.system(size: 14))
         .foregroundStyle(.primary)

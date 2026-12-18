@@ -719,11 +719,6 @@ struct ChatView: View {
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
                 } else {
                     HStack(alignment: .bottom, spacing: 8) {
-                        if !isEditingMessage {
-                            modelPill
-                                .padding(.leading, 8)
-                                .padding(.bottom, 8)
-                        }
                         TextField(t("chat.placeholder"), text: $input, axis: .vertical)
                             .focused($inputFocused)
                             .lineLimit(1...6)

@@ -253,9 +253,6 @@ struct AccountSettingsView: View {
                 }
 
                 Section {
-                    NavigationLink(destination: ChangeNameView()) {
-                        Label("Modifier le pseudo", systemImage: "person.text.rectangle")
-                    }
                     NavigationLink(destination: ChangePasswordView()) {
                         Label("Modifier le mot de passe", systemImage: "key")
                     }
