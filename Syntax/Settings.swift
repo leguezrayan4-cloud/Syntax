@@ -422,6 +422,7 @@ struct SettingsView: View {
 
     // MARK: - Police des réponses
 
+    @ViewBuilder
     private var fontSection: some View {
         section("// voix") {
             HStack(spacing: 8) {
