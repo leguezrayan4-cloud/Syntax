@@ -1,169 +1,85 @@
 import SwiftUI
-import UIKit
 
-struct Message: Identifiable {
-    let id = UUID()
-    let role: String   // "user" ou "assistant"
-    var text: String
-    var reasoning: String = ""       // texte de réflexion de l'IA
-    var reasoningDone = false        // true dès que la réponse commence
-    var reasoningExpanded = false    // ligne « Réflexion » dépliée ?
-    var activities: [String] = []    // lignes d'activité (Calcul, Météo…)
-}
-
-@MainActor
-final class ChatViewModel: ObservableObject {
-    @Published var messages: [Message] = []
-    @Published var input = ""
-    @Published var isWriting = false
-    @Published var errorText: String?
-
-    func send() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isWriting else { return }
-        input = ""
-        errorText = nil
-        messages.append(Message(role: "user", text: text))
-        messages.append(Message(role: "assistant", text: ""))
-        isWriting = true
-
-        // Historique envoyé au serveur (sans la bulle vide de l'IA)
-        let history: [[String: String]] = messages.dropLast().map {
-            ["role": $0.role, "content": $0.text]
-        }
-        Task { await stream(history: history) }
-    }
-
-    func toggleReasoning(_ id: UUID) {
-        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
-        messages[i].reasoningExpanded.toggle()
-    }
-
-    private func stream(history: [[String: String]]) async {
-        defer { isWriting = false }
-        do {
-            var request = URLRequest(url: Config.serverURL.appendingPathComponent("api/chat"))
-            request.httpMethod = "POST"
-            request.timeoutInterval = 300
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(Config.apiKey, forHTTPHeaderField: "X-Syntax-Key")
-            request.setValue("true", forHTTPHeaderField: "ngrok-skip-browser-warning")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["messages": history])
-
-            let (bytes, response) = try await URLSession.shared.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                throw NSError(domain: "Syntax", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "Le serveur a refusé la requête."])
-            }
-
-            for try await line in bytes.lines {
-                guard let data = line.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      !messages.isEmpty else { continue }
-                let last = messages.count - 1
-
-                if let r = obj["r"] as? String {
-                    messages[last].reasoning += r
-                }
-                if let t = obj["t"] as? String {
-                    messages[last].reasoningDone = true
-                    messages[last].text += t
-                }
-                if let a = obj["a"] as? String {
-                    messages[last].activities.append(a)
-                }
-                if let err = obj["error"] as? String {
-                    throw NSError(domain: "Syntax", code: 2,
-                                  userInfo: [NSLocalizedDescriptionKey: err])
-                }
-            }
-            if !messages.isEmpty { messages[messages.count - 1].reasoningDone = true }
-        } catch {
-            errorText = error.localizedDescription
-            if messages.last?.role == "assistant", messages.last?.text.isEmpty == true,
-               messages.last?.reasoning.isEmpty == true {
-                messages.removeLast()
-            }
-        }
-    }
-}
-
-/// Ferme le clavier, où que l'on tape hors de la zone de saisie.
-func hideKeyboard() {
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-}
-
-struct ChatView: View {
+/// Écran principal : en-tête, messages, file d'attente, lecture vocale, saisie et dictée.
+struct MainView: View {
+    @ObservedObject var app: AppModel
     @StateObject private var vm = ChatViewModel()
-    @State private var showSettings = false
+    @StateObject private var speech = SpeechOutput()
+    @StateObject private var dictation = Dictation()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("aiFont") private var aiFontRaw = AIFont.nunito.rawValue
 
-    private var aiFont: AIFont {
-        AIFont(rawValue: aiFontRaw) ?? .nunito
-    }
+    @State private var showDrawer = false
+    @State private var showSettings = false
+    @State private var showMemory = false
+    @State private var showTrash = false
+
+    private var aiFont: AIFont { AIFont(rawValue: aiFontRaw) ?? .nunito }
 
     var body: some View {
-        ZStack {
-            Term.background.ignoresSafeArea()
+        ZStack(alignment: .leading) {
             VStack(spacing: 0) {
                 header
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            ForEach(vm.messages) { msg in
-                                MessageView(
-                                    message: msg,
-                                    aiFont: aiFont,
-                                    showCursor: vm.isWriting && msg.id == vm.messages.last?.id,
-                                    onToggleReasoning: { vm.toggleReasoning(msg.id) }
-                                )
-                                .id(msg.id)
-                            }
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onTapGesture { hideKeyboard() }
-                    .onChange(of: vm.messages.last?.text) { _ in
-                        if let id = vm.messages.last?.id {
-                            proxy.scrollTo(id, anchor: .bottom)
-                        }
-                    }
-                }
-
+                messagesList
+                if !vm.queue.isEmpty { queueBar }
+                if speech.speakingID != nil { speakBar }
                 if let err = vm.errorText {
-                    Text("! \(err)")
-                        .font(Term.mono(13))
+                    Text("! " + err)
+                        .font(Term.mono(12))
                         .foregroundColor(.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16)
                 }
-
                 inputBar
             }
+
+            if showDrawer {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { showDrawer = false }
+                SidebarView(
+                    vm: vm,
+                    onClose: { showDrawer = false },
+                    onMemory: { showMemory = true },
+                    onTrash: { showTrash = true }
+                )
+                .frame(width: 300)
+                .transition(.move(edge: .leading))
+            }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
+        .animation(.easeInOut(duration: 0.2), value: showDrawer)
+        .task { await vm.loadList() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await vm.drain() } }
         }
+        .sheet(isPresented: $showSettings) { SettingsView(app: app) }
+        .sheet(isPresented: $showMemory) { MemoryView() }
+        .sheet(isPresented: $showTrash) { TrashView(vm: vm) }
     }
 
+    // MARK: En-tête
+
     private var header: some View {
-        HStack {
-            Circle()
-                .fill(Term.ok)
-                .frame(width: 8, height: 8)
+        HStack(spacing: 14) {
+            Button { showDrawer.toggle() } label: {
+                Image(systemName: "line.3.horizontal").foregroundColor(Term.text)
+            }
+            Circle().fill(Term.ok).frame(width: 8, height: 8)
             Text("syntax ~ ia")
                 .font(Term.mono(15))
                 .foregroundColor(Term.text)
             Spacer()
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .foregroundColor(Term.muted)
+            if !vm.messages.isEmpty {
+                ShareLink(item: vm.exportText()) {
+                    Image(systemName: "square.and.arrow.up").foregroundColor(Term.muted)
+                }
+            }
+            Button { vm.newChat() } label: {
+                Image(systemName: "square.and.pencil").foregroundColor(Term.muted)
+            }
+            .disabled(vm.isWriting)
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape").foregroundColor(Term.muted)
             }
         }
         .padding(.horizontal, 16)
@@ -172,21 +88,103 @@ struct ChatView: View {
         .overlay(Rectangle().fill(Term.border).frame(height: 1), alignment: .bottom)
     }
 
+    // MARK: Messages
+
+    private var messagesList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(vm.messages) { msg in
+                        MessageView(
+                            message: msg,
+                            aiFont: aiFont,
+                            showCursor: vm.isWriting && msg.id == vm.messages.last?.id,
+                            speaking: speech.speakingID == msg.id,
+                            onToggleReasoning: { toggleReasoning(msg.id) },
+                            onSpeak: {
+                                if speech.speakingID == msg.id { speech.stop() }
+                                else { speech.speak(msg.text, id: msg.id) }
+                            }
+                        )
+                        .id(msg.id)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onTapGesture { hideKeyboard() }
+            .onChange(of: vm.messages.last?.text) { _ in
+                if let id = vm.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
+            }
+        }
+    }
+
+    private func toggleReasoning(_ id: UUID) {
+        guard let i = vm.messages.firstIndex(where: { $0.id == id }) else { return }
+        vm.messages[i].reasoningExpanded.toggle()
+    }
+
+    // MARK: File d'attente
+
+    private var queueBar: some View {
+        HStack(spacing: 10) {
+            Text("⏳ \(vm.queue.count) message\(vm.queue.count > 1 ? "s" : "") en attente")
+                .font(Term.mono(12))
+                .foregroundColor(Term.accent)
+            Spacer()
+            Button("Réessayer") { Task { await vm.drain() } }
+                .font(Term.mono(12)).foregroundColor(Term.text)
+            Button("Effacer") { vm.clearQueue() }
+                .font(Term.mono(12)).foregroundColor(.red)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Term.panel)
+    }
+
+    // MARK: Lecture vocale
+
+    private var speakBar: some View {
+        HStack(spacing: 18) {
+            Text(speech.paused ? "Lecture en pause" : "Lecture…")
+                .font(Term.mono(12)).foregroundColor(Term.muted)
+            Spacer()
+            Button { speech.togglePause() } label: {
+                Image(systemName: speech.paused ? "play.fill" : "pause.fill").foregroundColor(Term.accent)
+            }
+            Button { speech.stop() } label: {
+                Image(systemName: "stop.fill").foregroundColor(Term.text)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Term.panel)
+    }
+
+    // MARK: Saisie
+
     private var inputBar: some View {
         let empty = vm.input.trimmingCharacters(in: .whitespaces).isEmpty
         return HStack(alignment: .center, spacing: 10) {
             Text("$")
                 .font(Term.mono(16))
                 .foregroundColor(Term.accent)
-            TextField("écris un message…", text: $vm.input, axis: .vertical)
+            TextField(dictation.isRecording ? "j'écoute…" : "écris un message…", text: $vm.input, axis: .vertical)
                 .font(Term.mono(15))
                 .foregroundColor(Term.text)
                 .lineLimit(1...5)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                vm.send()
+                dictation.toggle { text in vm.input = text }
             } label: {
+                Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic.fill")
+                    .foregroundColor(dictation.isRecording ? .red : Term.muted)
+                    .font(.system(size: 18))
+            }
+            Button { vm.send() } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(Term.background)
@@ -194,8 +192,8 @@ struct ChatView: View {
                     .background(Term.accent)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            .disabled(vm.isWriting || empty)
-            .opacity(vm.isWriting || empty ? 0.4 : 1)
+            .disabled(empty)
+            .opacity(empty ? 0.4 : 1)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -211,35 +209,49 @@ struct MessageView: View {
     let message: Message
     let aiFont: AIFont
     let showCursor: Bool
+    let speaking: Bool
     let onToggleReasoning: () -> Void
+    let onSpeak: () -> Void
 
     var body: some View {
         if message.role == "user" {
             HStack {
                 Spacer(minLength: 48)
-                Text(message.text)
-                    .font(Term.mono(15))
-                    .foregroundColor(Term.text)
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .background(Term.panel)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Term.accent.opacity(0.5), lineWidth: 1))
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(message.text)
+                        .font(Term.mono(15))
+                        .foregroundColor(Term.text)
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .background(Term.panel)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Term.accent.opacity(0.5), lineWidth: 1))
+                    if message.queued {
+                        Text("en attente")
+                            .font(Term.mono(11)).foregroundColor(Term.accent)
+                    }
+                }
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                Text("syntax ›")
-                    .font(Term.mono(12))
-                    .foregroundColor(Term.ok)
+                HStack {
+                    Text("syntax ›").font(Term.mono(12)).foregroundColor(Term.ok)
+                    Spacer()
+                    if !message.text.isEmpty {
+                        Button(action: onSpeak) {
+                            Image(systemName: speaking ? "stop.fill" : "speaker.wave.2")
+                                .font(.system(size: 12))
+                                .foregroundColor(Term.muted)
+                        }
+                    }
+                }
 
                 ForEach(Array(message.activities.enumerated()), id: \.offset) { _, act in
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundColor(Term.ok)
-                        Text(act)
-                            .font(Term.mono(12))
-                            .foregroundColor(Term.muted)
+                        Text(act).font(Term.mono(12)).foregroundColor(Term.muted)
                     }
                 }
 
@@ -275,16 +287,12 @@ struct ReasoningLine: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if done {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(Term.ok)
+                    Image(systemName: "checkmark.circle.fill").foregroundColor(Term.ok)
                 } else {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                        .tint(Term.accent)
+                    ProgressView().scaleEffect(0.7).tint(Term.accent)
                 }
                 Text(done ? "Réflexion" : "Réflexion…")
-                    .font(Term.mono(13))
-                    .foregroundColor(Term.text)
+                    .font(Term.mono(13)).foregroundColor(Term.text)
                 Spacer()
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
@@ -300,18 +308,19 @@ struct ReasoningLine: View {
 
             if expanded {
                 Text(text)
-                    .font(Term.mono(12))
-                    .foregroundColor(Term.muted)
+                    .font(Term.mono(12)).foregroundColor(Term.muted)
                     .textSelection(.enabled)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Term.panel.opacity(0.6))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        Rectangle().fill(Term.accent.opacity(0.6)).frame(width: 2),
-                        alignment: .leading
-                    )
+                    .overlay(Rectangle().fill(Term.accent.opacity(0.6)).frame(width: 2), alignment: .leading)
             }
         }
     }
+}
+
+/// Ferme le clavier, où que l'on tape hors de la zone de saisie.
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
