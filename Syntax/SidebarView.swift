@@ -189,6 +189,31 @@ struct SidebarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
+                    if vm.currentID == nil && vm.messages.isEmpty && !isSearching {
+                        // Nouveau chat : il n'existe pas encore tant qu'aucun message n'est envoyé.
+                        Button {
+                            Haptics.play(.navigation)
+                            onClose()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Term.accent)
+                                Text("Nouveau chat")
+                                    .font(Term.mono(13))
+                                    .fontWeight(.semibold)
+                                    .foregroundColor(Term.accent)
+                                Spacer(minLength: 4)
+                            }
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Term.accentSoft))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Term.accent.opacity(0.6), lineWidth: 1))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     if isSearching {
                         sectionTitle("Résultats")
                         if searchResults.isEmpty {
@@ -340,8 +365,8 @@ struct SidebarView: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Term.panelElevated.opacity(0.65)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.border.opacity(0.8), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Term.panelElevated))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.accent.opacity(0.4), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -396,7 +421,11 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isCurrent ? Term.accentSoft : Color.clear)
+                    .fill(isCurrent ? Term.accentSoft : Term.panelElevated.opacity(0.6))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isCurrent ? Term.accent.opacity(0.6) : Term.border.opacity(0.9), lineWidth: 1)
             )
             .contentShape(Rectangle())
         }
@@ -777,7 +806,7 @@ struct SidebarView: View {
         case .conversation:
             return "Elle sera placée dans la corbeille pendant 30 jours."
         case .project:
-            return "Les conversations du projet ne sont pas supprimées : elles reviennent dans la liste principale."
+            return "Le projet ira dans la corbeille pendant 30 jours. Ses conversations reviennent dans la liste principale."
         }
     }
 

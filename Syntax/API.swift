@@ -10,6 +10,7 @@ struct MeInfo: Decodable { let kind: String; let username: String?; let tier: St
 struct AuthUser: Decodable { let username: String; let tier: String }
 struct AuthReply: Decodable { let token: String; let user: AuthUser }
 struct OKReply: Decodable { let ok: Bool }
+struct ActiveJobReply: Decodable { let jobId: String? }
 
 struct ServerConversation: Decodable, Identifiable, Equatable {
     let id: String
@@ -77,8 +78,13 @@ struct NotesReply: Decodable { let notes: [MemoryNote] }
 
 enum API {
     /// Prépare une requête : clé de l'app, plus compte (jeton) ou invité (identifiant d'appareil).
-    static func request(_ method: String, _ path: String, body: [String: Any]? = nil, timeout: TimeInterval = 30) throws -> URLRequest {
-        var req = URLRequest(url: Config.serverURL.appendingPathComponent(path))
+    static func request(_ method: String, _ path: String, body: [String: Any]? = nil, timeout: TimeInterval = 30, query: String? = nil) throws -> URLRequest {
+        var url = Config.serverURL.appendingPathComponent(path)
+        if let query, var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            comps.percentEncodedQuery = query
+            url = comps.url ?? url
+        }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -96,8 +102,8 @@ enum API {
         return req
     }
 
-    static func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, body: [String: Any]? = nil) async throws -> T {
-        let req = try request(method, path, body: body)
+    static func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, body: [String: Any]? = nil, query: String? = nil) async throws -> T {
+        let req = try request(method, path, body: body, query: query)
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {

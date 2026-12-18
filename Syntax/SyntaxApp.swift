@@ -1,5 +1,20 @@
 import SwiftUI
 import LocalAuthentication
+import CoreText
+
+/// Enregistre les polices incluses dans l'app (sinon les réponses restent en police système).
+enum BundledFonts {
+    static func register() {
+        let names = ["Nunito-Regular", "RobotoSlab-Regular", "JetBrainsMono-Regular", "EduVICWANTHand-Regular"]
+        for name in names {
+            let url = Bundle.main.url(forResource: name, withExtension: "ttf")
+                ?? Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")
+            if let url {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+    }
+}
 
 /// État global : connexion, invité, verrouillage Face ID au lancement.
 @MainActor
@@ -109,6 +124,10 @@ final class AppModel: ObservableObject {
 @main
 struct SyntaxApp: App {
     @StateObject private var app = AppModel()
+
+    init() {
+        BundledFonts.register()
+    }
     @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
     @AppStorage(AppSettings.textSizeKey) private var textSizeRaw = TextSizeOption.system.rawValue
 

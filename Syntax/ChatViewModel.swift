@@ -24,15 +24,25 @@ private struct ThinkingTagFilter {
     private var pending: [Character] = []
     private let openTag: [Character] = ["\u{3C}", "t", "h", "i", "n", "k", "\u{3E}"]
     private let closeTag: [Character] = ["\u{3C}", "/", "t", "h", "i", "n", "k", "\u{3E}"]
+    /// Vrai dès qu'une balise d'ouverture a été vue : sinon une fermeture seule ferme une réflexion implicite.
+    private var sawOpen = false
 
     mutating func feed(_ chunk: String, reasoning: inout String, answer: inout String) {
         pending.append(contentsOf: chunk)
         while true {
+            // Réflexion sans balise d'ouverture : le modèle n'écrit que « </think> ».
+            if !inThink && !sawOpen, let close = firstIndex(of: closeTag),
+               close < (firstIndex(of: openTag) ?? Int.max) {
+                reasoning += String(pending[..<close])
+                pending.removeFirst(close + closeTag.count)
+                continue
+            }
             let tag = inThink ? closeTag : openTag
             if let idx = firstIndex(of: tag) {
                 let before = String(pending[..<idx])
                 if inThink { reasoning += before } else { answer += before }
                 pending.removeFirst(idx + tag.count)
+                if !inThink { sawOpen = true }
                 inThink.toggle()
                 continue
             }
@@ -80,7 +90,11 @@ final class ChatViewModel: ObservableObject {
     @Published var errorText: String?
     @Published var conversations: [ServerConversation] = []
     @Published var projects: [ServerProject] = []
-    @Published var currentID: String?
+    @Published var currentID: String? {
+        didSet {
+            if let id = currentID { UserDefaults.standard.set(id, forKey: Self.lastChatKey) }
+        }
+    }
     @Published var currentTitle: String?
     /// Projet attribué au chat courant (sert aussi pour un nouveau chat pas encore enregistré).
     @Published var activeProjectID: String?
@@ -89,6 +103,13 @@ final class ChatViewModel: ObservableObject {
     @Published var streamingID: UUID?
 
     private var draining = false
+    private var stopRequested = false
+    /// Tâche réseau en cours (pour pouvoir arrêter la génération).
+    private var activeTask: URLSessionTask?
+    /// Identifiant de la génération côté serveur (pour l'arrêter ou la reprendre).
+    private var activeJobID: String?
+    private static let lastChatKey = "lastChatID"
+    private var restoredOnLaunch = false
     private let networkCodes: Set<URLError.Code> = [
         .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost, .cannotConnectToHost,
         .dataNotAllowed, .internationalRoamingOff,
@@ -175,6 +196,7 @@ final class ChatViewModel: ObservableObject {
             messages = d.messages.map { Message(role: $0.role, text: $0.content, reasoning: $0.reasoning ?? "") }
             queue = []
             errorText = nil
+            await resumeIfRunning()
         } catch {
             errorText = error.localizedDescription
             Haptics.play(.error)
@@ -423,6 +445,7 @@ final class ChatViewModel: ObservableObject {
     func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        stopRequested = false
         input = ""
         errorText = nil
         if currentID == nil { currentID = UUID().uuidString.lowercased() }
@@ -433,14 +456,15 @@ final class ChatViewModel: ObservableObject {
     }
 
     /// Envoie les messages en attente, dans l'ordre. S'arrête si l'appareil est hors ligne.
-    func drain() async {
-        guard !draining else { return }
+    func drain(force: Bool = false) async {
+        guard !draining, force || !stopRequested else { return }
         draining = true
         var stoppedOffline = false
         while !queue.isEmpty {
             let next = queue.removeFirst()
             isWriting = true
             let ok = await stream(next)
+            if stopRequested { break }
             if !ok {
                 stoppedOffline = true
                 if messages.contains(where: { $0.id == next.bubbleID }), !queue.contains(where: { $0.bubbleID == next.bubbleID }) {
@@ -463,6 +487,85 @@ final class ChatViewModel: ObservableObject {
         if !stoppedOffline && !queue.isEmpty && !draining {
             await drain()
         }
+    }
+
+    /// Arrête la génération en cours. Le texte déjà reçu est conservé.
+    func stopGeneration() {
+        stopRequested = true
+        activeTask?.cancel()
+        // Le serveur continue la génération tant qu'on ne l'annule pas explicitement.
+        if let jid = activeJobID {
+            Task { _ = try? await API.send(OKReply.self, "POST", "api/jobs/\(jid)/cancel") }
+        }
+    }
+
+    /// Reprend l'affichage d'une génération encore en cours côté serveur (après fermeture de l'app).
+    func resumeIfRunning() async {
+        guard let cid = currentID, !isWriting else { return }
+        guard let active = try? await API.send(ActiveJobReply.self, "GET", "api/jobs/active",
+                                               query: "conversationId=\(cid)"),
+              let jid = active.jobId else { return }
+
+        let placeholder = Message(role: "assistant", text: "")
+        let aID = placeholder.id
+        messages.append(placeholder)
+        streamingID = aID
+        isWriting = true
+        activeJobID = jid
+        stopRequested = false
+        defer { isWriting = false; streamingID = nil; activeJobID = nil; activeTask = nil }
+
+        var filter = ThinkingTagFilter()
+        func index() -> Int? { messages.firstIndex { $0.id == aID } }
+        do {
+            let req = try API.request("GET", "api/jobs/\(jid)/stream", timeout: 600, query: "from=0")
+            let (bytes, _) = try await URLSession.shared.bytes(for: req)
+            activeTask = bytes.task
+            for try await line in bytes.lines {
+                guard let data = line.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let i = index() else { continue }
+                if let piece = obj["r"] as? String {
+                    messages[i].reasoning += piece
+                    messages[i].reasoningDone = false
+                }
+                if let piece = obj["t"] as? String {
+                    var nr = messages[i].reasoning
+                    var nt = messages[i].text
+                    filter.feed(piece, reasoning: &nr, answer: &nt)
+                    messages[i].reasoning = nr
+                    messages[i].text = nt
+                    messages[i].reasoningDone = true
+                }
+                if let a = obj["a"] as? String { messages[i].activities.append(a) }
+                if let title = obj["title"] as? String, !title.isEmpty { currentTitle = title }
+                if let err = obj["error"] as? String { errorText = err }
+                if obj["done"] as? Bool == true { break }
+            }
+        } catch {
+            // Réseau coupé : la génération reste sur le serveur, on la reprendra au prochain retour.
+        }
+        if let i = index() {
+            var nr = messages[i].reasoning
+            var nt = messages[i].text
+            filter.flush(reasoning: &nr, answer: &nt)
+            messages[i].reasoning = nr
+            messages[i].text = nt
+            messages[i].reasoningDone = true
+            if nt.isEmpty && nr.isEmpty { messages.remove(at: i) }
+        }
+        await loadList(silent: true)
+    }
+
+    /// Au lancement : ouvre le dernier chat, si l'option est activée (activée par défaut).
+    func restoreLastChatIfNeeded() async {
+        guard !restoredOnLaunch else { return }
+        restoredOnLaunch = true
+        let enabled = UserDefaults.standard.object(forKey: AppSettings.openLastChatKey) as? Bool ?? true
+        guard enabled, !UserDefaults.standard.bool(forKey: "pendingNewChat"), currentID == nil, messages.isEmpty,
+              let last = UserDefaults.standard.string(forKey: Self.lastChatKey),
+              let c = conversations.first(where: { $0.id == last }) else { return }
+        await open(c)
     }
 
     /// Supprime les messages en attente (et leurs bulles).
@@ -525,6 +628,7 @@ final class ChatViewModel: ObservableObject {
     private func stream(_ item: Outgoing) async -> Bool {
         guard let uIndex = messages.firstIndex(where: { $0.id == item.bubbleID }) else { return true }
         messages[uIndex].queued = false
+        defer { activeTask = nil; activeJobID = nil }
 
         let history: [[String: String]] = messages[0...uIndex]
             .filter { !$0.text.isEmpty && ($0.role == "user" || $0.role == "assistant") }
@@ -550,6 +654,7 @@ final class ChatViewModel: ObservableObject {
             if let p = currentProjectID { body["projectId"] = p }
             let req = try API.request("POST", "api/chat", body: body, timeout: 300)
             let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+            activeTask = bytes.task
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else {
                 throw APIError(message: "Le serveur a refusé la requête (\(status)).")
@@ -563,6 +668,7 @@ final class ChatViewModel: ObservableObject {
 
                 if obj["ack"] as? Bool == true || obj["conversationId"] != nil {
                     serverAcked = true
+                    if let jid = obj["jobId"] as? String { activeJobID = jid }
                     if let cid = obj["conversationId"] as? String { currentID = cid }
                 }
                 if let r = obj["r"] as? String, !r.isEmpty {
@@ -603,6 +709,18 @@ final class ChatViewModel: ObservableObject {
                 }
             }
             if shouldReloadList || sawDone { await loadList(silent: true) }
+            return true
+        } catch where stopRequested {
+            // Arrêt demandé : on garde ce qui a déjà été écrit, sans message d'erreur.
+            if let i = index() {
+                var r = messages[i].reasoning
+                var t = messages[i].text
+                filter.flush(reasoning: &r, answer: &t)
+                messages[i].reasoning = r
+                messages[i].text = t
+                messages[i].reasoningDone = true
+                if t.isEmpty && r.isEmpty { messages.remove(at: i) }
+            }
             return true
         } catch let e as APIError {
             if let i = index(), messages[i].text.isEmpty && messages[i].reasoning.isEmpty {

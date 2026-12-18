@@ -1,10 +1,13 @@
 import SwiftUI
+import UIKit
 import LocalAuthentication
 
 enum AppSettings {
     static let appearanceKey = "appearanceMode"
     static let textSizeKey = "textSizeOption"
     static let faceIDKey = "faceIDEnabled"
+    static let openLastChatKey = "openLastChat"
+    static let speechSpeedKey = "speechSpeed"
 }
 
 enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -107,8 +110,55 @@ enum AIFont: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Mot-clé de la famille, pour retrouver la police même si le nom exact diffère.
+    private var familyKeyword: String {
+        switch self {
+        case .nunito: return "nunito"
+        case .robotoSlab: return "roboto slab"
+        case .jetBrainsMono: return "jetbrains"
+        case .eduHand: return "edu au vic"
+        }
+    }
+
+    /// Nom réellement disponible dans iOS : le nom PostScript exact, sinon la première police de la famille.
+    var resolvedFontName: String {
+        if UIFont(name: postScriptName, size: 12) != nil { return postScriptName }
+        if let family = UIFont.familyNames.first(where: { $0.lowercased().contains(familyKeyword) }),
+           let name = UIFont.fontNames(forFamilyName: family).first {
+            return name
+        }
+        return postScriptName
+    }
+
     func font(size: CGFloat) -> Font {
-        .custom(postScriptName, size: size)
+        .custom(resolvedFontName, size: size)
+    }
+}
+
+/// Vitesse de la lecture à voix haute.
+enum SpeechSpeed: String, CaseIterable, Identifiable {
+    case slow, normal, fast
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .slow: return "Lent"
+        case .normal: return "Normal"
+        case .fast: return "Rapide"
+        }
+    }
+
+    var rate: Float {
+        switch self {
+        case .slow: return 0.4
+        case .normal: return 0.5
+        case .fast: return 0.6
+        }
+    }
+
+    static var current: SpeechSpeed {
+        SpeechSpeed(rawValue: UserDefaults.standard.string(forKey: AppSettings.speechSpeedKey) ?? "") ?? .normal
     }
 }
 
@@ -118,6 +168,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
     @AppStorage(AppSettings.textSizeKey) private var textSizeRaw = TextSizeOption.system.rawValue
     @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
+    @AppStorage(AppSettings.openLastChatKey) private var openLastChat = true
     @AppStorage(ToastCenter.enabledKey) private var toastsEnabled = true
     @AppStorage(ToastCenter.durationKey) private var toastDuration: Double = 3
 
@@ -125,6 +176,9 @@ struct SettingsView: View {
     @State private var faceIDBusy = false
     @State private var faceIDMessage: String?
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppSettings.speechSpeedKey) private var speechSpeedRaw = SpeechSpeed.normal.rawValue
+    @AppStorage("tutorialSeen") private var tutorialSeen = true
+    @State private var showTasks = false
 
     private var selectedFont: AIFont { AIFont(rawValue: aiFontRaw) ?? .nunito }
     private var appearance: AppearanceMode { AppearanceMode(rawValue: appearanceRaw) ?? .system }
@@ -163,6 +217,7 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(appearance.colorScheme)
+        .sheet(isPresented: $showTasks) { TasksView() }
         .onAppear { faceID = Session.faceIDEnabled }
     }
 
@@ -368,6 +423,57 @@ struct SettingsView: View {
     // MARK: - Police des réponses
 
     private var fontSection: some View {
+        section("// voix") {
+            HStack(spacing: 8) {
+                ForEach(SpeechSpeed.allCases) { speed in
+                    choiceChip(title: speed.title, icon: nil, selected: speechSpeedRaw == speed.rawValue) {
+                        speechSpeedRaw = speed.rawValue
+                    }
+                }
+                Spacer()
+            }
+            .padding(14)
+        }
+
+        section("// tâches") {
+            Button {
+                showTasks = true
+            } label: {
+                HStack {
+                    Text("Tâches planifiées").font(Term.mono(14)).foregroundColor(Term.text)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundColor(Term.muted)
+                }
+                .padding(14)
+            }
+            .buttonStyle(.plain)
+        }
+
+        section("// aide") {
+            Button {
+                dismiss()
+                tutorialSeen = false
+            } label: {
+                HStack {
+                    Text("Revoir le tutoriel").font(Term.mono(14)).foregroundColor(Term.text)
+                    Spacer()
+                    Image(systemName: "questionmark.circle").foregroundColor(Term.muted)
+                }
+                .padding(14)
+            }
+            .buttonStyle(.plain)
+        }
+
+        section("// démarrage") {
+            Toggle(isOn: $openLastChat) {
+                Text("Ouvrir le dernier chat au lancement")
+                    .font(Term.mono(14))
+                    .foregroundColor(Term.text)
+            }
+            .tint(Term.accent)
+            .padding(14)
+        }
+
         section("// police des réponses de Syntax") {
             ForEach(AIFont.allCases) { option in
                 if option.id != AIFont.allCases.first?.id { divider }

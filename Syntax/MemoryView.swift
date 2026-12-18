@@ -191,162 +191,105 @@ struct MemoryView: View {
 struct TrashView: View {
     @ObservedObject var vm: ChatViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var items: [ServerConversation] = []
+    @State private var conversations: [ServerConversation] = []
+    @State private var projects: [ServerProject] = []
     @State private var error: String?
-    @State private var pendingPurge: ServerConversation?
 
     var body: some View {
         ZStack {
             Term.background.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Label("$ corbeille", systemImage: "trash")
-                        .font(Term.mono(18))
-                        .foregroundColor(Term.accent)
+                    Text("$ corbeille").font(Term.mono(18)).foregroundColor(Term.accent)
                     Spacer()
-                    Button("OK") {
-                        Haptics.play(.navigation)
-                        dismiss()
-                    }
-                    .font(Term.mono(14))
-                    .foregroundColor(Term.accent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Term.accentSoft)
-                    .clipShape(Capsule())
+                    Button("OK") { dismiss() }.font(Term.mono(16)).foregroundColor(Term.accent)
                 }
-                Text("Les conversations supprimées sont gardées 30 jours. Tu peux les restaurer ou les effacer définitivement.")
-                    .font(Term.mono(12))
-                    .foregroundColor(Term.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-
+                Text("Chats et projets supprimés, gardés 30 jours.")
+                    .font(Term.mono(12)).foregroundColor(Term.muted)
                 if let error {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                        Text(error)
-                            .font(Term.mono(12))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundColor(.orange)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.1)))
+                    Text("! " + error).font(Term.mono(12)).foregroundColor(.red)
                 }
-
-                if items.isEmpty {
-                    Spacer(minLength: 10)
-                    VStack(spacing: 8) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 28))
-                            .foregroundColor(Term.muted)
-                        Text("La corbeille est vide")
-                            .font(Term.mono(14))
-                            .foregroundColor(Term.text)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(20)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(items) { c in
-                                HStack(spacing: 10) {
-                                    ZStack {
-                                        Circle().fill(Term.panelElevated).frame(width: 32, height: 32)
-                                        Image(systemName: "bubble.left")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(Term.muted)
+                List {
+                    if !projects.isEmpty {
+                        Section {
+                            ForEach(projects) { project in
+                                row(icon: "folder.fill", title: project.name)
+                                    .swipeActions(edge: .leading) {
+                                        Button { Task { await restoreProject(project) } } label: {
+                                            Label("Restaurer", systemImage: "arrow.uturn.backward")
+                                        }.tint(Term.ok)
                                     }
-                                    Text(c.title)
-                                        .font(Term.mono(13))
-                                        .foregroundColor(Term.text)
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button {
-                                        Haptics.play(.success)
-                                        Task { await restore(c) }
-                                    } label: {
-                                        Label("Restaurer", systemImage: "arrow.uturn.backward")
-                                            .font(Term.mono(11))
-                                            .foregroundColor(Term.ok)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 6)
-                                            .background(Capsule().fill(Term.ok.opacity(0.12)))
+                                    .swipeActions {
+                                        Button(role: .destructive) { Task { await purgeProject(project) } } label: {
+                                            Label("Effacer", systemImage: "trash")
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    Button {
-                                        Haptics.play(.warning)
-                                        pendingPurge = c
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(Term.danger)
-                                            .frame(width: 30, height: 30)
-                                            .background(Circle().fill(Term.danger.opacity(0.1)))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Effacer définitivement")
-                                }
-                                .padding(11)
-                                .background(Term.panel)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.border, lineWidth: 1))
                             }
-                        }
-                        .padding(.bottom, 12)
+                        } header: { label("Projets") }
                     }
+                    Section {
+                        ForEach(conversations) { c in
+                            row(icon: "bubble.left", title: c.title)
+                                .swipeActions(edge: .leading) {
+                                    Button { Task { await restoreConversation(c) } } label: {
+                                        Label("Restaurer", systemImage: "arrow.uturn.backward")
+                                    }.tint(Term.ok)
+                                }
+                                .swipeActions {
+                                    Button(role: .destructive) { Task { await purgeConversation(c) } } label: {
+                                        Label("Effacer", systemImage: "trash")
+                                    }
+                                }
+                        }
+                    } header: { label("Chats") }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
             .padding(16)
         }
+        .preferredColorScheme(.dark)
         .task { await load() }
-        .confirmationDialog("Effacer définitivement cette conversation ?", isPresented: Binding(
-            get: { pendingPurge != nil },
-            set: { if !$0 { pendingPurge = nil } }
-        ), titleVisibility: .visible) {
-            Button("Effacer définitivement", role: .destructive) {
-                if let c = pendingPurge {
-                    pendingPurge = nil
-                    Task { await purge(c) }
-                }
-            }
-            Button("Annuler", role: .cancel) { pendingPurge = nil }
-        } message: {
-            Text("Cette action est définitive : la conversation ne pourra pas être restaurée.")
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text.uppercased()).font(Term.mono(10)).foregroundColor(Term.muted)
+    }
+
+    private func row(icon: String, title: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundColor(Term.accent)
+            Text(title).font(Term.mono(14)).foregroundColor(Term.text).lineLimit(1)
         }
+        .listRowBackground(Term.panelElevated)
     }
 
     private func load() async {
-        do {
-            items = try await API.send(ConversationList.self, "GET", "api/trash").conversations
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+        conversations = (try? await API.send(ConversationList.self, "GET", "api/trash"))?.conversations ?? []
+        projects = (try? await API.send(ProjectsReply.self, "GET", "api/trash/projects"))?.projects ?? []
     }
 
-    private func restore(_ c: ServerConversation) async {
-        do {
-            _ = try await API.send(OKReply.self, "POST", "api/trash/\(c.id)/restore")
-            await load()
-            await vm.loadList(silent: true)
-            ToastCenter.shared.show(.success, "Conversation restaurée")
-        } catch {
-            self.error = error.localizedDescription
-            Haptics.play(.error)
-        }
+    private func restoreConversation(_ c: ServerConversation) async {
+        do { _ = try await API.send(OKReply.self, "POST", "api/trash/\(c.id)/restore") }
+        catch { self.error = error.localizedDescription }
+        await load()
+        await vm.loadList(silent: true)
     }
 
-    private func purge(_ c: ServerConversation) async {
-        do {
-            _ = try await API.send(OKReply.self, "DELETE", "api/trash/\(c.id)")
-            await load()
-            ToastCenter.shared.show(.success, "Conversation supprimée définitivement")
-            Haptics.play(.success)
-        } catch {
-            self.error = error.localizedDescription
-            Haptics.play(.error)
-        }
+    private func purgeConversation(_ c: ServerConversation) async {
+        _ = try? await API.send(OKReply.self, "DELETE", "api/trash/\(c.id)")
+        await load()
+    }
+
+    private func restoreProject(_ project: ServerProject) async {
+        do { _ = try await API.send(OKReply.self, "POST", "api/trash/projects/\(project.id)/restore") }
+        catch { self.error = error.localizedDescription }
+        await load()
+        await vm.loadProjects(silent: true)
+    }
+
+    private func purgeProject(_ project: ServerProject) async {
+        _ = try? await API.send(OKReply.self, "DELETE", "api/trash/projects/\(project.id)")
+        await load()
     }
 }

@@ -215,7 +215,7 @@ final class SpeechOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegat
 
         let utterance = AVSpeechUtterance(string: String(clean.prefix(4000)))
         utterance.voice = bestFrenchVoice()
-        utterance.rate = 0.5
+        utterance.rate = SpeechSpeed.current.rate
         currentUtterance = utterance
         speakingID = id
         paused = false

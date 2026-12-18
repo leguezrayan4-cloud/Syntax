@@ -14,6 +14,9 @@ struct MainView: View {
 
     @State private var showDrawer = false
     @State private var showSettings = false
+    @State private var showPDFShare = false
+    @State private var pdfURL: URL?
+    @AppStorage("tutorialSeen") private var tutorialSeen = false
     @State private var showMemory = false
     @State private var showTrash = false
 
@@ -82,6 +85,7 @@ struct MainView: View {
         .animation(.easeInOut(duration: 0.2), value: showDrawer)
         .task {
             await vm.refreshAll(silent: false)
+            await vm.restoreLastChatIfNeeded()
             // Actualisation silencieuse en arrière-plan + envoi automatique de la file d'attente.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
@@ -95,10 +99,18 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
+                // Raccourci Siri « Nouvelle conversation » : ouvre un chat vide.
+                if UserDefaults.standard.bool(forKey: "pendingNewChat") {
+                    UserDefaults.standard.set(false, forKey: "pendingNewChat")
+                    if !vm.isWriting { vm.newChat() }
+                }
                 if !vm.queue.isEmpty && !vm.isWriting {
                     Task { await vm.drain() }
                 }
-                Task { await vm.refreshAll(silent: true) }
+                Task {
+                    await vm.refreshAll(silent: true)
+                    await vm.resumeIfRunning()
+                }
             } else if phase == .background {
                 dictation.stop()
                 speech.stop()
@@ -128,6 +140,15 @@ struct MainView: View {
             Button("Annuler", role: .cancel) {}
         } message: {
             Text("Elle sera placée dans la corbeille pendant 30 jours.")
+        }
+        .sheet(isPresented: $showPDFShare) {
+            ShareSheet(items: pdfURL.map { [$0] } ?? [])
+        }
+        .sheet(isPresented: Binding(
+            get: { !tutorialSeen },
+            set: { if !$0 { tutorialSeen = true } }
+        )) {
+            TutorialView(onDone: { tutorialSeen = true })
         }
         .sheet(isPresented: $showSettings) { SettingsView(app: app) }
         .sheet(isPresented: $showMemory) { MemoryView() }
@@ -225,6 +246,19 @@ struct MainView: View {
                         .frame(width: 30, height: 32)
                 }
                 .accessibilityLabel("Partager la conversation")
+
+                Button {
+                    if let url = ConversationPDF.make(title: vm.displayTitle, messages: vm.messages) {
+                        pdfURL = url
+                        showPDFShare = true
+                    }
+                } label: {
+                    Image(systemName: "doc.richtext")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Term.muted)
+                        .frame(width: 30, height: 32)
+                }
+                .accessibilityLabel("Exporter en PDF")
             }
 
             Button {
@@ -381,32 +415,45 @@ struct MainView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "terminal.fill")
-                    .foregroundColor(Term.accent)
-                Text("Syntax")
-                    .font(Term.mono(17))
-                    .fontWeight(.semibold)
-                    .foregroundColor(Term.text)
-            }
-            Text("Pose ta question, dicte-la au micro ou reprends une conversation dans le panneau de gauche.")
-                .font(Term.mono(13))
+        VStack(spacing: 18) {
+            Image("SyntaxLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 88, height: 88)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .accessibilityHidden(true)
+            Text("$ par quoi on commence ?")
+                .font(Term.mono(14))
                 .foregroundColor(Term.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(Starters.all, id: \.self) { starter in
+                    Button {
+                        Haptics.play(.navigation)
+                        vm.input = starter
+                        vm.send()
+                    } label: {
+                        Text(starter)
+                            .font(Term.mono(12))
+                            .foregroundColor(Term.text)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Term.panelElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.accent.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             if let projectName = vm.projectName(vm.currentProjectID) {
                 Label("Nouveau chat dans le projet « \(projectName) »", systemImage: "folder")
                     .font(Term.mono(12))
                     .foregroundColor(Term.accent)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Term.panel)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Term.border, lineWidth: 1))
-        .padding(.top, 24)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 28)
     }
+
 
     private func toggleReasoning(_ id: UUID) {
         guard let i = vm.messages.firstIndex(where: { $0.id == id }) else { return }
@@ -452,7 +499,7 @@ struct MainView: View {
             Spacer()
             Button("Réessayer") {
                 Haptics.play(.navigation)
-                Task { await vm.drain() }
+                Task { await vm.drain(force: true) }
             }
             .font(Term.mono(12))
             .foregroundColor(vm.isWriting ? Term.muted : Term.text)
@@ -567,20 +614,6 @@ struct MainView: View {
         let hasText = !vm.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let canSend = hasText || dictation.isRecording
         return HStack(alignment: .bottom, spacing: 8) {
-            // Micro : démarre la dictée, puis devient un carré qui l'arrête sans envoyer.
-            Button {
-                toggleDictation()
-            } label: {
-                Image(systemName: dictation.isRecording ? "stop.fill" : "mic.fill")
-                    .font(.system(size: 14 * scale, weight: .semibold))
-                    .foregroundStyle(dictation.isRecording ? Color.white : Term.text)
-                    .frame(width: 38 * scale, height: 38 * scale)
-                    .background(Circle().fill(dictation.isRecording ? Color.red : Term.panelElevated))
-                    .overlay(Circle().stroke(dictation.isRecording ? Color.clear : Term.border, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(dictation.isRecording ? "Arrêter la dictée" : "Dicter le message")
-
             HStack(alignment: .center, spacing: 8) {
                 if dictation.isRecording {
                     // Pendant la dictée, la zone affiche le signal capté, comme une piste audio.
@@ -610,7 +643,36 @@ struct MainView: View {
                     .stroke(dictation.isRecording ? Term.accent.opacity(0.65) : Term.border, lineWidth: 1)
             )
 
-            if vm.isWriting && !dictation.isRecording {
+            // Micro : juste à gauche du bouton d'envoi.
+            // Micro : démarre la dictée, puis devient un carré qui l'arrête sans envoyer.
+            Button {
+                toggleDictation()
+            } label: {
+                Image(systemName: dictation.isRecording ? "stop.fill" : "mic.fill")
+                    .font(.system(size: 14 * scale, weight: .semibold))
+                    .foregroundStyle(dictation.isRecording ? Color.white : Term.text)
+                    .frame(width: 38 * scale, height: 38 * scale)
+                    .background(Circle().fill(dictation.isRecording ? Color.red : Term.panelElevated))
+                    .overlay(Circle().stroke(dictation.isRecording ? Color.clear : Term.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dictation.isRecording ? "Arrêter la dictée" : "Dicter le message")
+
+            if vm.isWriting && !hasText && !dictation.isRecording {
+                // Pendant une génération sans texte : bouton d'arrêt.
+                Button { vm.stopGeneration() } label: {
+                    ZStack {
+                        Circle().fill(Term.panelElevated)
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 13 * scale, weight: .bold))
+                            .foregroundColor(Term.text)
+                    }
+                    .frame(width: 38 * scale, height: 38 * scale)
+                    .overlay(Circle().stroke(Term.accent.opacity(0.6), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Arrêter la génération")
+            } else if vm.isWriting && !dictation.isRecording {
                 // Envoi possible pendant la génération : le message rejoint la file d'attente.
                 Button(action: sendCurrent) {
                     ZStack {
@@ -851,7 +913,9 @@ struct MessageView: View {
                 )
             }
 
-            if !message.text.isEmpty || message.reasoning.isEmpty {
+            if message.text.isEmpty && showCursor {
+                TerminalSpinner(label: message.reasoning.isEmpty ? "syntax réfléchit" : "syntax écrit")
+            } else if !message.text.isEmpty || message.reasoning.isEmpty {
                 Text(answerText)
                     .font(aiFont.font(size: 17 * scale))
                     .foregroundColor(Term.text)
@@ -919,15 +983,11 @@ struct MessageView: View {
     private func actionChip(_ title: String, icon: String, action: @escaping () -> Void,
                             active: Bool = false, disabled: Bool = false) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(title)
-                    .font(Term.mono(10.5))
-                    .lineLimit(1)
-            }
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
         }
         .buttonStyle(ActionChipButtonStyle(active: active))
+        .accessibilityLabel(title)
         .disabled(disabled)
     }
 }
@@ -942,53 +1002,74 @@ struct ReasoningLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if done {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(Term.ok)
-                } else {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                        .tint(Term.accent)
+            Button(action: onTap) {
+                HStack(spacing: 6) {
+                    if done {
+                        Text("✓").foregroundColor(Term.ok)
+                        Text("réflexion").foregroundColor(Term.muted)
+                    } else {
+                        TerminalSpinner(label: "réflexion")
+                    }
+                    Text(expanded ? "▾" : "▸").foregroundColor(Term.muted)
+                    Spacer(minLength: 0)
                 }
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Term.accent)
-                Text(done ? "Réflexion terminée" : "Réflexion en cours…")
-                    .font(Term.mono(12))
-                    .foregroundColor(Term.text)
-                Spacer()
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Term.muted)
+                .font(Term.mono(12))
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Term.panel)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Term.border, lineWidth: 1))
-            .contentShape(Rectangle())
-            .onTapGesture { onTap() }
+            .buttonStyle(.plain)
+            .accessibilityLabel(done ? "Afficher la réflexion" : "Réflexion en cours")
 
             if expanded {
                 Text(text)
                     .font(Term.mono(12))
                     .foregroundColor(Term.muted)
-                    .lineSpacing(3)
                     .textSelection(.enabled)
-                    .padding(12)
+                    .padding(.leading, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Term.panel.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(Term.accent.opacity(0.6))
-                            .frame(width: 2)
-                    }
+                    .overlay(Rectangle().fill(Term.accent.opacity(0.5)).frame(width: 1), alignment: .leading)
             }
         }
     }
 }
+
+/// Animation terminal : un spinner en braille et un curseur qui clignote.
+struct TerminalSpinner: View {
+    let label: String
+    private let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.08)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let frame = frames[Int(t * 12) % frames.count]
+            let cursorOn = Int(t * 2) % 2 == 0
+            HStack(spacing: 6) {
+                Text(frame).foregroundColor(Term.accent)
+                if !label.isEmpty {
+                    Text(label).foregroundColor(Term.muted)
+                }
+                Rectangle()
+                    .fill(Term.accent)
+                    .frame(width: 7, height: 13)
+                    .opacity(cursorOn ? 1 : 0)
+            }
+            .font(Term.mono(12))
+        }
+    }
+}
+
+enum Starters {
+    static let all: [String] = [
+        "Explique-moi un concept simplement",
+        "Aide-moi à écrire un message",
+        "Propose-moi 5 idées de projet",
+        "Fais-moi un plan pour apprendre Swift",
+        "Quelle heure est-il à Paris ?",
+        "Quel temps fait-il à Paris ?",
+        "Combien font 12,5 × 4 + 3 ?",
+        "Convertis 10 miles en kilomètres",
+    ]
+}
+
 
 /// Ferme le clavier, où que l'on tape hors de la zone de saisie.
 func dismissKeyboard() {
