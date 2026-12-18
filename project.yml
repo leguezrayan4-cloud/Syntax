@@ -3,6 +3,9 @@ options:
   bundleIdPrefix: com.leguezrayan
   deploymentTarget:
     iOS: "16.0"
+settings:
+  base:
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 targets:
   Syntax:
     type: application
@@ -13,6 +16,11 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Syntax
-        CFBundleShortVersionString: "0.2"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
+        UIAppFonts:
+          - Nunito-Regular.ttf
+          - RobotoSlab-Regular.ttf
+          - JetBrainsMono-Regular.ttf
+          - EduVICWANTHand-Regular.ttf

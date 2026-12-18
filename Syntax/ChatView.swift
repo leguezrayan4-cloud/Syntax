@@ -68,6 +68,7 @@ final class ChatViewModel: ObservableObject {
 
 struct ChatView: View {
     @StateObject private var vm = ChatViewModel()
+    @State private var showSettings = false
 
     var body: some View {
         NavigationView {
@@ -112,6 +113,18 @@ struct ChatView: View {
             }
             .navigationTitle("Syntax")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
+            }
         }
         .navigationViewStyle(.stack)
     }
@@ -119,11 +132,17 @@ struct ChatView: View {
 
 struct MessageBubble: View {
     let message: Message
+    @AppStorage("aiFont") private var aiFontRaw = AIFont.nunito.rawValue
+
+    private var aiFont: AIFont {
+        AIFont(rawValue: aiFontRaw) ?? .nunito
+    }
 
     var body: some View {
         HStack {
             if message.role == "user" { Spacer(minLength: 40) }
             Text(message.text.isEmpty ? "…" : message.text)
+                .font(message.role == "assistant" ? aiFont.font(size: 17) : .body)
                 .textSelection(.enabled)
                 .padding(12)
                 .background(message.role == "user" ? Color.blue : Color(.secondarySystemBackground))
