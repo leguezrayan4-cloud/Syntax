@@ -235,7 +235,6 @@ struct MessageView: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("syntax ›").font(Term.mono(12)).foregroundColor(Term.ok)
                     Spacer()
                     if !message.text.isEmpty {
                         Button(action: onSpeak) {
