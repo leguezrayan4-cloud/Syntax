@@ -10,11 +10,68 @@ struct MeInfo: Decodable { let kind: String; let username: String?; let tier: St
 struct AuthUser: Decodable { let username: String; let tier: String }
 struct AuthReply: Decodable { let token: String; let user: AuthUser }
 struct OKReply: Decodable { let ok: Bool }
-struct ServerConversation: Decodable, Identifiable { let id: String; let title: String; let pinned: Bool }
+
+struct ServerConversation: Decodable, Identifiable, Equatable {
+    let id: String
+    var title: String
+    var pinned: Bool
+    var locked: Bool
+    var projectId: String?
+    var updatedAt: String?
+
+    enum CodingKeys: String, CodingKey { case id, title, pinned, locked, projectId, updatedAt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = (try? c.decode(String.self, forKey: .title)) ?? "Nouvelle conversation"
+        pinned = (try? c.decode(Bool.self, forKey: .pinned)) ?? false
+        locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
+        projectId = try? c.decode(String.self, forKey: .projectId)
+        updatedAt = try? c.decode(String.self, forKey: .updatedAt)
+    }
+}
+
 struct ConversationList: Decodable { let conversations: [ServerConversation] }
 struct ServerMessage: Decodable { let role: String; let content: String; let reasoning: String? }
-struct ServerConversationDetail: Decodable { let id: String; let title: String?; let messages: [ServerMessage] }
-struct PatchReply: Decodable { let id: String; let title: String; let pinned: Bool }
+
+struct ServerConversationDetail: Decodable {
+    let id: String
+    let title: String?
+    let messages: [ServerMessage]
+    let locked: Bool
+    let projectId: String?
+
+    enum CodingKeys: String, CodingKey { case id, title, messages, locked, projectId }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try? c.decode(String.self, forKey: .title)
+        messages = (try? c.decode([ServerMessage].self, forKey: .messages)) ?? []
+        locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
+        projectId = try? c.decode(String.self, forKey: .projectId)
+    }
+}
+
+struct PatchReply: Decodable {
+    let id: String
+    let title: String?
+    let pinned: Bool?
+    let locked: Bool?
+    let projectId: String?
+}
+
+struct ServerProject: Decodable, Identifiable, Equatable {
+    let id: String
+    var name: String
+    let createdAt: String?
+    let updatedAt: String?
+}
+
+struct ProjectsReply: Decodable { let projects: [ServerProject] }
+struct ProjectReply: Decodable { let project: ServerProject; let projects: [ServerProject]? }
+
 struct MemoryNote: Decodable, Identifiable { let id: String; let text: String }
 struct NotesReply: Decodable { let notes: [MemoryNote] }
 
@@ -24,6 +81,7 @@ enum API {
         var req = URLRequest(url: Config.serverURL.appendingPathComponent(path))
         req.httpMethod = method
         req.timeoutInterval = timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue(Config.apiKey, forHTTPHeaderField: "X-Syntax-Key")
         req.setValue("true", forHTTPHeaderField: "ngrok-skip-browser-warning")
         if let token = Session.token {

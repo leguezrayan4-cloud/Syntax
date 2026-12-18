@@ -20,6 +20,7 @@ struct AuthView: View {
                     Text("Créer un compte").tag(true)
                 }
                 .pickerStyle(.segmented)
+                .tint(Term.accent)
 
                 field("pseudo", text: $username, secure: false)
                 field("mot de passe", text: $password, secure: true)
@@ -40,7 +41,7 @@ struct AuthView: View {
                 } label: {
                     Text(busy ? "…" : (register ? "Créer mon compte" : "Se connecter"))
                         .font(Term.mono(15))
-                        .foregroundColor(Term.background)
+                        .foregroundColor(Term.onAccent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .background(Term.accent)

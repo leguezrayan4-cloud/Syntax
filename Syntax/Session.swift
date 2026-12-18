@@ -19,8 +19,8 @@ enum Session {
     }
 
     static var faceIDEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: "faceIDLock") }
-        set { UserDefaults.standard.set(newValue, forKey: "faceIDLock") }
+        get { UserDefaults.standard.bool(forKey: AppSettings.faceIDKey) }
+        set { UserDefaults.standard.set(newValue, forKey: AppSettings.faceIDKey) }
     }
 }
 
@@ -62,16 +62,32 @@ enum Keychain {
     }
 }
 
-enum BiometricLock {
-    /// Demande Face ID (ou le code de l'iPhone en repli). Sans code configuré, on ne bloque pas.
-    static func unlock() async -> Bool {
-        let ctx = LAContext()
+/// Authentification biométrique (Face ID / Touch ID) avec repli sur le code de l'iPhone.
+enum BiometricAuth {
+    static func authenticate(reason: String) async -> Bool {
+        let context = LAContext()
         var error: NSError?
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
-        return await withCheckedContinuation { cont in
-            ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Déverrouille Syntax") { ok, _ in
-                cont.resume(returning: ok)
-            }
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            return false
         }
+        do {
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch {
+            return false
+        }
+    }
+}
+
+/// Verrou d'une conversation : Face ID (ou code) demandé pour l'ouvrir / la déverrouiller.
+enum ChatLock {
+    static func authenticate() async -> Bool {
+        await BiometricAuth.authenticate(reason: "Ouvrir cette conversation verrouillée")
+    }
+}
+
+/// Face ID demandé pour confirmer l'activation ou la désactivation du verrouillage de l'app.
+enum FaceIDAuth {
+    static func authenticate(reason: String) async -> Bool {
+        await BiometricAuth.authenticate(reason: reason)
     }
 }

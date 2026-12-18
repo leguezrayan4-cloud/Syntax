@@ -1,8 +1,82 @@
 import SwiftUI
+import LocalAuthentication
+
+enum AppSettings {
+    static let appearanceKey = "appearanceMode"
+    static let textSizeKey = "textSizeOption"
+    static let faceIDKey = "faceIDEnabled"
+}
+
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system = "Système"
+    case light = "Clair"
+    case dark = "Sombre"
+
+    var id: String { rawValue }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        }
+    }
+}
+
+enum TextSizeOption: String, CaseIterable, Identifiable {
+    case system, small, normal, large, xlarge
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "Système"
+        case .small: return "Petit"
+        case .normal: return "Normal"
+        case .large: return "Grand"
+        case .xlarge: return "Très grand"
+        }
+    }
+
+    var range: ClosedRange<DynamicTypeSize> {
+        switch self {
+        case .system: return .xSmall ... .accessibility5
+        case .small: return .xSmall ... .medium
+        case .normal: return .small ... .large
+        case .large: return .large ... .xxLarge
+        case .xlarge: return .xLarge ... .accessibility5
+        }
+    }
+
+    /// Multiplicateur appliqué aux textes à taille fixe (police IA, saisie, messages).
+    var scale: CGFloat {
+        switch self {
+        case .system: return 1.0
+        case .small: return 0.9
+        case .normal: return 1.0
+        case .large: return 1.12
+        case .xlarge: return 1.25
+        }
+    }
+}
 
 /// Les 4 polices proposées pour les réponses de l'IA.
 enum AIFont: String, CaseIterable, Identifiable {
-    case nunito, robotoSlab, jetBrainsMono, eduHand
+    // Mêmes valeurs stockées que l'ancienne version (dont « eduVIC »).
+    case nunito = "nunito"
+    case robotoSlab = "robotoSlab"
+    case jetBrainsMono = "jetBrainsMono"
+    case eduHand = "eduVIC"
+
+    static let selectedKey = "aiFont"
 
     var id: String { rawValue }
 
@@ -41,10 +115,20 @@ enum AIFont: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var app: AppModel
     @AppStorage("aiFont") private var aiFontRaw = AIFont.nunito.rawValue
+    @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
+    @AppStorage(AppSettings.textSizeKey) private var textSizeRaw = TextSizeOption.system.rawValue
+    @AppStorage(Haptics.enabledKey) private var hapticsEnabled = true
+    @AppStorage(ToastCenter.enabledKey) private var toastsEnabled = true
+    @AppStorage(ToastCenter.durationKey) private var toastDuration: Double = 3
+
     @State private var faceID = Session.faceIDEnabled
+    @State private var faceIDBusy = false
+    @State private var faceIDMessage: String?
     @Environment(\.dismiss) private var dismiss
 
-    private var selected: AIFont { AIFont(rawValue: aiFontRaw) ?? .nunito }
+    private var selectedFont: AIFont { AIFont(rawValue: aiFontRaw) ?? .nunito }
+    private var appearance: AppearanceMode { AppearanceMode(rawValue: appearanceRaw) ?? .system }
+    private var textSize: TextSizeOption { TextSizeOption(rawValue: textSizeRaw) ?? .system }
 
     var body: some View {
         ZStack {
@@ -52,72 +136,283 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
-                        Text("$ settings").font(Term.mono(18)).foregroundColor(Term.accent)
+                        Label("$ réglages", systemImage: "gearshape.fill")
+                            .font(Term.mono(18))
+                            .foregroundColor(Term.accent)
                         Spacer()
-                        Button("OK") { dismiss() }
-                            .font(Term.mono(16)).foregroundColor(Term.accent)
+                        Button("OK") {
+                            Haptics.play(.navigation)
+                            dismiss()
+                        }
+                        .font(Term.mono(15))
+                        .foregroundColor(Term.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Term.accentSoft)
+                        .clipShape(Capsule())
                     }
 
-                    section("// compte") {
-                        if app.phase == .user, let me = app.me {
-                            row("pseudo", me.username ?? "-")
-                            row("offre", me.label)
-                            row("messages restants aujourd'hui", "\(me.quota.left) / \(me.quota.daily)")
-                            Button("Se déconnecter") { Task { await app.logout() } }
-                                .font(Term.mono(14)).foregroundColor(.red)
-                                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            row("mode", "invité")
-                            Button("Se connecter / créer un compte") { Task { await app.logout() } }
-                                .font(Term.mono(14)).foregroundColor(Term.accent)
-                                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                    accountSection
+                    appearanceSection
+                    accessibilitySection
+                    securitySection
+                    fontSection
+                }
+                .padding(16)
+                .padding(.bottom, 24)
+            }
+        }
+        .preferredColorScheme(appearance.colorScheme)
+        .onAppear { faceID = Session.faceIDEnabled }
+    }
 
-                    section("// sécurité") {
-                        Toggle(isOn: $faceID) {
-                            Text("Verrouiller avec Face ID").font(Term.mono(14)).foregroundColor(Term.text)
-                        }
-                        .tint(Term.accent)
+    // MARK: - Compte
+
+    private var accountSection: some View {
+        section("// compte") {
+            if app.phase == .user, let me = app.me {
+                row("pseudo", me.username ?? "-")
+                divider
+                row("offre", me.label)
+                divider
+                row("messages restants aujourd'hui", "\(me.quota.left) / \(me.quota.daily)")
+                divider
+                Button {
+                    Haptics.play(.warning)
+                    Task {
+                        await app.logout()
+                        dismiss()
+                    }
+                } label: {
+                    Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(Term.mono(14))
+                        .foregroundColor(.red)
                         .padding(14)
-                        .onChange(of: faceID) { Session.faceIDEnabled = $0 }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                row("mode", "invité")
+                divider
+                Button {
+                    Haptics.play(.navigation)
+                    Task {
+                        await app.logout()
+                        dismiss()
                     }
+                } label: {
+                    Label("Se connecter / créer un compte", systemImage: "person.crop.circle.badge.plus")
+                        .font(Term.mono(14))
+                        .foregroundColor(Term.accent)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
 
-                    section("// police des réponses de Syntax") {
-                        ForEach(AIFont.allCases) { option in
-                            Button { aiFontRaw = option.rawValue } label: {
-                                HStack(alignment: .top) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(option.title).font(Term.mono(14)).foregroundColor(Term.text)
-                                        Text(option.subtitle).font(Term.mono(12)).foregroundColor(Term.muted)
-                                        Text("Salut, c'est Syntax. Tu veux quoi ?")
-                                            .font(option.font(size: 17)).foregroundColor(Term.text).padding(.top, 4)
-                                    }
-                                    Spacer()
-                                    if option == selected {
-                                        Image(systemName: "checkmark").foregroundColor(Term.ok)
-                                    }
-                                }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+    // MARK: - Apparence
+
+    private var appearanceSection: some View {
+        section("// apparence") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Mode d'apparence")
+                    .font(Term.mono(13))
+                    .foregroundColor(Term.text)
+                HStack(spacing: 8) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        choiceChip(title: mode.rawValue, icon: mode.icon, selected: appearance == mode) {
+                            appearanceRaw = mode.rawValue
+                            Haptics.play(.navigation)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            divider
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Taille du texte")
+                    .font(Term.mono(13))
+                    .foregroundColor(Term.text)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(TextSizeOption.allCases) { option in
+                            choiceChip(title: option.title, icon: nil, selected: textSize == option) {
+                                textSizeRaw = option.rawValue
+                                Haptics.play(.navigation)
                             }
                         }
                     }
                 }
-                .padding(16)
+                Text("Ajuste la taille des réponses, des messages et des contrôles.")
+                    .font(Term.mono(11))
+                    .foregroundColor(Term.muted)
+            }
+            .padding(14)
+        }
+    }
+
+    // MARK: - Accessibilité (vibrations et messages temporaires)
+
+    private var accessibilitySection: some View {
+        section("// accessibilité") {
+            Toggle(isOn: $hapticsEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Vibrations et retours haptiques", systemImage: "iphone.radiowaves.left.and.right")
+                        .font(Term.mono(14))
+                        .foregroundColor(Term.text)
+                    Text("Un seul interrupteur : désactivé, aucune vibration ne se déclenche.")
+                        .font(Term.mono(11))
+                        .foregroundColor(Term.muted)
+                }
+            }
+            .tint(Term.accent)
+            .padding(14)
+            .onChange(of: hapticsEnabled) { newValue in
+                if newValue { Haptics.play(.navigation) }
+            }
+            divider
+            Toggle(isOn: $toastsEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Afficher les messages temporaires", systemImage: "text.bubble")
+                        .font(Term.mono(14))
+                        .foregroundColor(Term.text)
+                    Text("Confirmation discrète en haut de l'écran (copie, suppression, projet…).")
+                        .font(Term.mono(11))
+                        .foregroundColor(Term.muted)
+                }
+            }
+            .tint(Term.accent)
+            .padding(14)
+            if toastsEnabled {
+                divider
+                Stepper(value: $toastDuration, in: 1...10, step: 1) {
+                    HStack {
+                        Text("Durée des messages")
+                            .font(Term.mono(13))
+                            .foregroundColor(Term.text)
+                        Spacer()
+                        Text("\(Int(toastDuration)) s")
+                            .font(Term.mono(13))
+                            .foregroundColor(Term.accent)
+                    }
+                }
+                .padding(14)
             }
         }
-        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Sécurité (Face ID)
+
+    private var securitySection: some View {
+        section("// sécurité") {
+            Toggle(isOn: Binding(
+                get: { faceID },
+                set: { wanted in requestFaceIDChange(wanted) }
+            )) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Verrouiller l'app avec Face ID", systemImage: "faceid")
+                        .font(Term.mono(14))
+                        .foregroundColor(Term.text)
+                    Text("Face ID (ou le code de l'iPhone) est demandé à chaque lancement, avant d'accéder aux conversations.")
+                        .font(Term.mono(11))
+                        .foregroundColor(Term.muted)
+                }
+            }
+            .tint(Term.accent)
+            .padding(14)
+            .disabled(faceIDBusy)
+            if faceIDBusy {
+                divider
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.7)
+                    Text("Vérification Face ID…")
+                        .font(Term.mono(12))
+                        .foregroundColor(Term.muted)
+                }
+                .padding(14)
+            }
+            if let faceIDMessage {
+                divider
+                Text(faceIDMessage)
+                    .font(Term.mono(11))
+                    .foregroundColor(Term.muted)
+                    .padding(14)
+            }
+        }
+    }
+
+    private func requestFaceIDChange(_ wanted: Bool) {
+        guard !faceIDBusy, wanted != faceID else { return }
+        faceIDBusy = true
+        faceIDMessage = nil
+        let reason = wanted ? "Activer le verrouillage de Syntax" : "Désactiver le verrouillage de Syntax"
+        Task { @MainActor in
+            let ok = await FaceIDAuth.authenticate(reason: reason)
+            faceIDBusy = false
+            if ok {
+                Session.faceIDEnabled = wanted
+                faceID = wanted
+                faceIDMessage = wanted
+                    ? "Face ID sera demandé au prochain lancement de l'app."
+                    : "Le verrouillage de l'app est désactivé."
+                Haptics.play(wanted ? .success : .warning)
+                ToastCenter.shared.show(.success, wanted ? "Verrouillage Face ID activé" : "Verrouillage Face ID désactivé")
+            } else {
+                faceID = Session.faceIDEnabled
+                faceIDMessage = "Face ID annulé ou indisponible sur cet appareil."
+                Haptics.play(.warning)
+            }
+        }
+    }
+
+    // MARK: - Police des réponses
+
+    private var fontSection: some View {
+        section("// police des réponses de Syntax") {
+            ForEach(AIFont.allCases) { option in
+                if option.id != AIFont.allCases.first?.id { divider }
+                Button {
+                    aiFontRaw = option.rawValue
+                    Haptics.play(.navigation)
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(option.title).font(Term.mono(14)).foregroundColor(Term.text)
+                            Text(option.subtitle).font(Term.mono(11)).foregroundColor(Term.muted)
+                            Text("Salut, c'est Syntax. Tu veux quoi ?")
+                                .font(option.font(size: 17 * textSize.scale))
+                                .foregroundColor(Term.text)
+                                .padding(.top, 4)
+                        }
+                        Spacer()
+                        if option == selectedFont {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(Term.accent)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Composants
+
+    private var divider: some View {
+        Rectangle().fill(Term.border).frame(height: 1)
     }
 
     @ViewBuilder
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Term.mono(13)).foregroundColor(Term.muted)
+            Text(title).font(Term.mono(12)).foregroundColor(Term.muted)
             VStack(spacing: 0) { content() }
                 .background(Term.panel)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Term.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Term.border, lineWidth: 1))
         }
     }
 
@@ -128,5 +423,28 @@ struct SettingsView: View {
             Text(value).font(Term.mono(14)).foregroundColor(Term.text)
         }
         .padding(14)
+    }
+
+    private func choiceChip(title: String, icon: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                }
+                Text(title).font(Term.mono(12))
+            }
+            .foregroundColor(selected ? Term.onAccent : Term.text)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? Term.accent : Term.panelElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(selected ? Color.clear : Term.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

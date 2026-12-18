@@ -1,14 +1,23 @@
 import SwiftUI
+import LocalAuthentication
 
-/// État global : connexion, invité, verrouillage Face ID.
+/// État global : connexion, invité, verrouillage Face ID au lancement.
 @MainActor
 final class AppModel: ObservableObject {
     enum Phase { case loading, signedOut, guest, user }
 
     @Published var phase: Phase = .loading
     @Published var me: MeInfo?
-    @Published var locked = false
+    @Published var locked: Bool
+    @Published var unlocking = false
+    @Published var lockError: String?
     @Published var authError: String?
+
+    init() {
+        // Comme l'ancienne version : si Face ID est activé, l'app démarre verrouillée
+        // et demande immédiatement Face ID avant de montrer les conversations.
+        locked = Session.faceIDEnabled
+    }
 
     func bootstrap() async {
         if Session.token == nil {
@@ -56,30 +65,67 @@ final class AppModel: ObservableObject {
         phase = .signedOut
     }
 
+    /// Utilisé uniquement au lancement (ou si on veut forcer un verrouillage manuel).
     func lockIfNeeded() {
         if Session.faceIDEnabled { locked = true }
     }
 
+    /// Face ID (ou code de l'iPhone) avant de déverrouiller l'app.
     func unlock() async {
-        if await BiometricLock.unlock() { locked = false }
+        guard locked, !unlocking else { return }
+        guard Session.faceIDEnabled else {
+            locked = false
+            lockError = nil
+            return
+        }
+        unlocking = true
+        lockError = nil
+        defer { unlocking = false }
+
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            lockError = "Face ID ou code indisponible sur cet appareil."
+            return
+        }
+        do {
+            let success = try await context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: "Déverrouiller Syntax pour accéder à tes conversations"
+            )
+            if success {
+                lockError = nil
+                withAnimation(.easeOut(duration: 0.2)) { locked = false }
+                Haptics.play(.success)
+            } else {
+                lockError = "Déverrouillage annulé."
+            }
+        } catch {
+            lockError = "Déverrouillage annulé."
+        }
     }
 }
 
 @main
 struct SyntaxApp: App {
     @StateObject private var app = AppModel()
+    @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
+    @AppStorage(AppSettings.textSizeKey) private var textSizeRaw = TextSizeOption.system.rawValue
+
+    private var appearance: AppearanceMode { AppearanceMode(rawValue: appearanceRaw) ?? .system }
+    private var textSize: TextSizeOption { TextSizeOption(rawValue: textSizeRaw) ?? .system }
 
     var body: some Scene {
         WindowGroup {
             RootView(app: app)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(appearance.colorScheme)
+                .dynamicTypeSize(textSize.range)
         }
     }
 }
 
 struct RootView: View {
     @ObservedObject var app: AppModel
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -94,38 +140,73 @@ struct RootView: View {
             }
             if app.locked {
                 LockView(app: app)
+                    .transition(.opacity)
+                    .zIndex(10)
             }
         }
+        .overlay { ToastOverlay().zIndex(5) }
         .task { await app.bootstrap() }
-        .onChange(of: scenePhase) { phase in
-            if phase == .background { app.lockIfNeeded() }
-            if phase == .active && app.locked { Task { await app.unlock() } }
-        }
     }
 }
 
+/// Écran de verrouillage : demandé dès le lancement quand Face ID est activé.
 struct LockView: View {
     @ObservedObject var app: AppModel
 
     var body: some View {
         ZStack {
             Term.background.ignoresSafeArea()
-            VStack(spacing: 20) {
-                Text("$ syntax --locked")
-                    .font(Term.mono(18))
-                    .foregroundColor(Term.accent)
+            VStack(spacing: 22) {
+                ZStack {
+                    Circle()
+                        .fill(Term.accent.opacity(0.18))
+                        .frame(width: 96, height: 96)
+                    Image(systemName: "faceid")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundColor(Term.accent)
+                }
+
+                VStack(spacing: 6) {
+                    Text("Syntax est verrouillé")
+                        .font(Term.mono(20))
+                        .foregroundColor(Term.text)
+                    Text("Utilise Face ID pour retrouver tes conversations.")
+                        .font(Term.mono(13))
+                        .foregroundColor(Term.muted)
+                        .multilineTextAlignment(.center)
+                }
+
+                if app.unlocking {
+                    HStack(spacing: 8) {
+                        ProgressView().scaleEffect(0.8).tint(Term.accent)
+                        Text("Vérification Face ID…")
+                            .font(Term.mono(12))
+                            .foregroundColor(Term.muted)
+                    }
+                }
+
+                if let error = app.lockError {
+                    Text(error)
+                        .font(Term.mono(12))
+                        .foregroundColor(.orange)
+                        .multilineTextAlignment(.center)
+                }
+
                 Button {
+                    Haptics.play(.navigation)
                     Task { await app.unlock() }
                 } label: {
-                    Text("Déverrouiller")
-                        .font(Term.mono(15))
-                        .foregroundColor(Term.background)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 10)
-                        .background(Term.accent)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    HStack(spacing: 8) {
+                        Image(systemName: "faceid")
+                        Text("Déverrouiller")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(AccentButtonStyle(enabled: !app.unlocking))
+                .disabled(app.unlocking)
+                .frame(maxWidth: 240)
             }
+            .padding(32)
         }
         .task { await app.unlock() }
     }
