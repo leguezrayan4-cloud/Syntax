@@ -611,6 +611,25 @@ struct MainView: View {
     }
 
     private func normalInputBar(_ scale: CGFloat) -> some View {
+        if vm.currentIsReadOnly { return AnyView(readOnlyNotice) }
+        return AnyView(normalInputBarContent(scale))
+    }
+
+    private var readOnlyNotice: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "eye")
+                .font(.system(size: 12, weight: .semibold))
+            Text("Lecture seule : ce projet est partagé avec toi en lecture.")
+                .font(Term.mono(12))
+        }
+        .foregroundColor(Term.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Term.panelElevated))
+    }
+
+    private func normalInputBarContent(_ scale: CGFloat) -> some View {
         let hasText = !vm.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let canSend = hasText || dictation.isRecording
         return HStack(alignment: .bottom, spacing: 8) {

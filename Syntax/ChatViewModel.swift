@@ -130,6 +130,13 @@ final class ChatViewModel: ObservableObject {
 
     var currentIsPinned: Bool { currentConversation?.pinned ?? false }
     var currentIsLocked: Bool { currentConversation?.locked ?? false }
+
+    /// Lecture seule : chat d'un projet partagé où tu es lecteur (ou projet choisi en lecture seule).
+    var currentIsReadOnly: Bool {
+        if let c = currentConversation { return c.readOnly }
+        if let pid = currentProjectID, projects.first(where: { $0.id == pid })?.role == "reader" { return true }
+        return false
+    }
     var canManageCurrent: Bool { currentID != nil && !messages.isEmpty }
 
     var currentProjectID: String? {

@@ -14,6 +14,7 @@ struct SidebarView: View {
     @State private var search = ""
     @State private var openedProjectID: String?
     @State private var showAccount = false
+    @State private var membersProject: ServerProject?
 
     // Un seul système d'alerte / confirmation à la fois (évite les conflits SwiftUI).
     @State private var activeAlert: ActiveAlert?
@@ -84,6 +85,9 @@ struct SidebarView: View {
         .background(Term.panel.ignoresSafeArea())
         .overlay(Rectangle().fill(Term.border).frame(width: 1), alignment: .trailing)
         .task { await vm.refreshAll(silent: true) }
+        .sheet(item: $membersProject) { project in
+            ProjectMembersView(project: project)
+        }
         .sheet(isPresented: $showAccount) {
             AccountSheet(app: app)
                 .presentationDetents([.medium, .large])
@@ -351,6 +355,18 @@ struct SidebarView: View {
                     .fontWeight(.semibold)
                     .foregroundColor(Term.text)
                     .lineLimit(1)
+                if let role = project.role, role != "owner" {
+                    Text(role == "reader" ? "lecture" : "éditeur")
+                        .font(Term.mono(9))
+                        .foregroundColor(Term.muted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .overlay(Capsule().stroke(Term.border, lineWidth: 1))
+                } else if project.shared == true {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 9))
+                        .foregroundColor(Term.muted)
+                }
                 Spacer(minLength: 4)
                 Text("\(count)")
                     .font(Term.mono(10))
@@ -372,15 +388,22 @@ struct SidebarView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
-                beginRenameProject(project)
+                membersProject = project
             } label: {
-                Label("Renommer", systemImage: "pencil")
+                Label("Membres", systemImage: "person.2")
             }
-            Button(role: .destructive) {
-                Haptics.play(.warning)
-                deleteTarget = .project(project)
-            } label: {
-                Label("Supprimer", systemImage: "trash")
+            if project.role == nil || project.role == "owner" {
+                Button {
+                    beginRenameProject(project)
+                } label: {
+                    Label("Renommer", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    Haptics.play(.warning)
+                    deleteTarget = .project(project)
+                } label: {
+                    Label("Supprimer", systemImage: "trash")
+                }
             }
         }
     }

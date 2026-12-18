@@ -19,8 +19,11 @@ struct ServerConversation: Decodable, Identifiable, Equatable {
     var locked: Bool
     var projectId: String?
     var updatedAt: String?
+    /// Vrai si le chat appartient à un projet partagé où tu es lecteur.
+    var readOnly: Bool = false
+    var projectRole: String?
 
-    enum CodingKeys: String, CodingKey { case id, title, pinned, locked, projectId, updatedAt }
+    enum CodingKeys: String, CodingKey { case id, title, pinned, locked, projectId, updatedAt, readOnly, projectRole }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -30,6 +33,8 @@ struct ServerConversation: Decodable, Identifiable, Equatable {
         locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
         projectId = try? c.decode(String.self, forKey: .projectId)
         updatedAt = try? c.decode(String.self, forKey: .updatedAt)
+        readOnly = (try? c.decode(Bool.self, forKey: .readOnly)) ?? false
+        projectRole = try? c.decode(String.self, forKey: .projectRole)
     }
 }
 
@@ -68,7 +73,20 @@ struct ServerProject: Decodable, Identifiable, Equatable {
     var name: String
     let createdAt: String?
     let updatedAt: String?
+    /// owner, editor ou reader (nil pour un ancien serveur : considéré comme propriétaire).
+    var role: String?
+    var shared: Bool?
+    var ownerName: String?
 }
+
+struct ServerMember: Decodable, Identifiable, Equatable {
+    let userId: String
+    let username: String
+    let role: String
+    var id: String { userId }
+}
+
+struct MembersReply: Decodable { let members: [ServerMember] }
 
 struct ProjectsReply: Decodable { let projects: [ServerProject] }
 struct ProjectReply: Decodable { let project: ServerProject; let projects: [ServerProject]? }
