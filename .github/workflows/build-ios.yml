@@ -1,9 +1,6 @@
 name: Build IPA non signé
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
