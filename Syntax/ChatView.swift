@@ -1112,7 +1112,9 @@ struct TerminalActivityLine: View {
             withAnimation(.easeOut(duration: 0.22)) { visible = true }
         }
         .animation(.easeInOut(duration: 0.18), value: activity.running)
-        .animation(.easeInOut(duration: 0.18), value: activity.expanded)
+        // Pas d'animation sur l'expansion : le détail (réflexion comprise) doit apparaître
+        // et disparaître d'un coup au tap, pas se replier progressivement.
+        .animation(nil, value: activity.expanded)
         .animation(.easeInOut(duration: 0.18), value: activity.failed)
     }
 

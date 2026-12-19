@@ -9,6 +9,9 @@ struct Message: Identifiable {
     var reasoning: String = ""
     var reasoningDone = true
     var reasoningExpanded = false
+    /// Numéro de la phase de réflexion en cours (0 = « Réflexion » initiale, puis 1, 2…
+    /// pour chaque nouvelle réflexion après un outil, affichée comme « Analyse »).
+    var reasoningPhase = 0
     var activities: [Activity] = []
     var queued = false          // message en attente réseau (uniquement si l'appareil est vraiment hors ligne)
 }
@@ -880,24 +883,48 @@ final class ChatViewModel: ObservableObject {
         currentSession.messages[i].reasoningExpanded.toggle()
     }
 
-    /// Crée (dès le premier mot) ou met à jour la ligne d'activité « Réflexion », toujours en
-    /// première position du journal. Elle affiche le texte de la réflexion en direct, au fur et
-    /// à mesure qu'elle s'écrit, sans attendre que la réflexion soit terminée.
+    /// Identifiant et libellés de la ligne d'activité pour une phase de réflexion donnée :
+    /// la phase 0 est la réflexion initiale, les suivantes (après un outil) sont des « Analyse ».
+    private func reasoningActivityID(phase: Int) -> String {
+        phase == 0 ? "reasoning" : "reasoning-\(phase)"
+    }
+    private func reasoningLabel(phase: Int, running: Bool) -> String {
+        if phase == 0 { return running ? "Syntax réfléchit…" : "Réflexion" }
+        return running ? "Syntax analyse…" : "Analyse"
+    }
+
+    /// Crée (dès le premier mot) ou met à jour la ligne d'activité de la phase de réflexion en
+    /// cours. Elle affiche le texte en direct, au fur et à mesure qu'il s'écrit, sans attendre
+    /// que la réflexion soit terminée. Les événements arrivant dans l'ordre du flux, ajouter la
+    /// ligne en fin de journal suffit à la placer au bon endroit (avant ou après les outils).
     private func syncReasoningActivity(_ i: Int, in session: ChatSession) {
         let reasoning = session.messages[i].reasoning
         guard !reasoning.isEmpty else { return }
+        let phase = session.messages[i].reasoningPhase
         let running = !session.messages[i].reasoningDone
-        if let j = session.messages[i].activities.firstIndex(where: { $0.id == reasoningActivityID }) {
+        let aid = reasoningActivityID(phase: phase)
+        if let j = session.messages[i].activities.firstIndex(where: { $0.id == aid }) {
             session.messages[i].activities[j].result = reasoning
             session.messages[i].activities[j].running = running
-            session.messages[i].activities[j].label = running ? "Syntax réfléchit…" : "Réflexion"
+            session.messages[i].activities[j].label = reasoningLabel(phase: phase, running: running)
         } else {
-            session.messages[i].activities.insert(
-                Activity(id: reasoningActivityID, label: running ? "Syntax réfléchit…" : "Réflexion",
-                         result: reasoning, running: running),
-                at: 0
+            session.messages[i].activities.append(
+                Activity(id: aid, label: reasoningLabel(phase: phase, running: running),
+                         result: reasoning, running: running)
             )
         }
+    }
+
+    /// Clôt la phase de réflexion en cours (si elle contient du texte) avant qu'un outil ne
+    /// démarre, puis prépare la phase suivante : la réflexion qui pourrait reprendre après
+    /// l'outil (« re-réflexion ») devient sa propre ligne « Analyse » au lieu de se mélanger
+    /// à l'ancienne réflexion, ou pire, de s'écrire comme la réponse finale.
+    private func closeReasoningPhaseBeforeTool(_ i: Int, in session: ChatSession) {
+        guard !session.messages[i].reasoning.isEmpty else { return }
+        session.messages[i].reasoningDone = true
+        syncReasoningActivity(i, in: session)
+        session.messages[i].reasoning = ""
+        session.messages[i].reasoningPhase += 1
     }
 
     /// Déroule ou replie une activité (outil) d'un message de la session courante.
@@ -959,6 +986,10 @@ final class ChatViewModel: ObservableObject {
         if let label = obj["a"] as? String, !label.isEmpty {
             let aid = (obj["aid"] as? String) ?? UUID().uuidString.lowercased()
             let detail = (obj["d"] as? String) ?? ""
+            // Avant de poser la ligne d'outil, on clôt proprement la réflexion en cours :
+            // sinon une éventuelle réflexion après cet outil continuerait de s'accumuler dans
+            // la même phase (ou pire, serait prise pour la réponse une fois l'outil terminé).
+            closeReasoningPhaseBeforeTool(i, in: session)
             if let j = session.messages[i].activities.firstIndex(where: { $0.id == aid }) {
                 session.messages[i].activities[j].args = detail
             } else {
@@ -968,7 +999,6 @@ final class ChatViewModel: ObservableObject {
                     Activity(id: aid, label: label, args: detail, running: running)
                 )
             }
-            session.messages[i].reasoningDone = true
             changed = true
         }
         if let aid = obj["ad"] as? String,
