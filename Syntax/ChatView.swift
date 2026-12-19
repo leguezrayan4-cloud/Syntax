@@ -394,7 +394,8 @@ struct MainView: View {
                                 Task { await vm.retry(messageID: msg.id) }
                             },
                             onSpeak: { toggleSpeak(msg) },
-                            onToggleReasoning: { toggleReasoning(msg.id) }
+                            onToggleReasoning: { toggleReasoning(msg.id) },
+                            onToggleActivity: { aid in toggleActivity(msg.id, aid: aid) }
                         )
                         .id(msg.id)
                     }
@@ -409,6 +410,7 @@ struct MainView: View {
             .onChange(of: vm.messages.last?.reasoning) { _ in scrollToBottom(proxy) }
             .onChange(of: streamingText) { _ in scrollToBottom(proxy) }
             .onChange(of: streamingReasoning) { _ in scrollToBottom(proxy) }
+            .onChange(of: streamingActivitiesCount) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.streamingID) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.messages.count) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.currentSessionToken) { _ in scrollToBottom(proxy) }
@@ -426,6 +428,11 @@ struct MainView: View {
     private var streamingReasoning: String? {
         guard let id = vm.streamingID else { return nil }
         return vm.messages.first { $0.id == id }?.reasoning
+    }
+
+    private var streamingActivitiesCount: Int {
+        guard let id = vm.streamingID else { return 0 }
+        return vm.messages.first { $0.id == id }?.activities.count ?? 0
     }
 
     /// Fait défiler vers la réponse en cours de streaming si elle existe (même
@@ -478,6 +485,11 @@ struct MainView: View {
 
     private func toggleReasoning(_ id: UUID) {
         vm.toggleReasoning(id)
+        Haptics.play(.navigation)
+    }
+
+    private func toggleActivity(_ messageID: UUID, aid: String) {
+        vm.toggleActivity(messageID, activityID: aid)
         Haptics.play(.navigation)
     }
 
@@ -824,6 +836,7 @@ struct MessageView: View {
     let onRetry: () -> Void
     let onSpeak: () -> Void
     let onToggleReasoning: () -> Void
+    let onToggleActivity: (String) -> Void
 
     var body: some View {
         if message.role == "user" {
@@ -882,17 +895,24 @@ struct MessageView: View {
 
     // MARK: Réponses de Syntax
 
-    private var isThinking: Bool { showCursor && message.text.isEmpty }
+    /// Réflexion en cours : pendant l'attente du premier contenu, ou tant que la
+    /// réflexion streame (spinner à droite de « Syntax réfléchit »).
+    private var isThinking: Bool {
+        guard showCursor else { return false }
+        if !message.reasoning.isEmpty { return !message.reasoningDone }
+        return message.text.isEmpty && !message.activities.contains { $0.running }
+    }
+
+    /// Curseur d'écriture : seulement pendant que la réponse s'écrit réellement
+    /// (jamais pendant une réflexion ou un outil en cours).
+    private var showsAnswerCursor: Bool {
+        showCursor && !isThinking && !message.activities.contains { $0.running }
+    }
 
     private var assistantMessage: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Journal d'activité style terminal : chaque étape s'affiche avec une animation.
-            if !message.activities.isEmpty {
-                TerminalActivityLog(activities: message.activities)
-            }
-
             // Ligne de réflexion : une seule animation, à droite de « Syntax réfléchit ».
-            // Le contenu de la réflexion reste séparé de la réponse.
+            // Le contenu de la réflexion reste séparé de la réponse, sous cette ligne cliquable.
             if !message.reasoning.isEmpty || isThinking {
                 ReasoningLine(
                     thinking: isThinking,
@@ -900,6 +920,12 @@ struct MessageView: View {
                     text: message.reasoning,
                     onTap: onToggleReasoning
                 )
+            }
+
+            // Journal d'activité style terminal (outils…) : chaque ligne est cliquable
+            // pour déplier les paramètres et le résultat.
+            if !message.activities.isEmpty {
+                TerminalActivityLog(activities: message.activities, onToggle: onToggleActivity)
             }
 
             // Réponse (police IA appliquée uniquement ici) ; curseur à droite pendant l'écriture.
@@ -926,7 +952,7 @@ struct MessageView: View {
 
     /// Texte de la réponse, suivi du curseur bloc uniquement pendant l'écriture.
     private var answerText: Text {
-        Text(message.text) + Text(showCursor ? " ▌" : "").foregroundColor(Term.accent)
+        Text(message.text) + Text(showsAnswerCursor ? " ▌" : "").foregroundColor(Term.accent)
     }
 
     private var assistantActions: some View {
@@ -976,42 +1002,110 @@ struct MessageView: View {
 }
 
 /// Journal des outils / étapes d'une réponse, façon terminal : chaque ligne apparaît
-/// avec un léger glissement et un fondu.
+/// avec un léger glissement et un fondu, puis se résout (✓ ou ✗) en direct.
 struct TerminalActivityLog: View {
-    let activities: [String]
+    let activities: [Activity]
+    let onToggle: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(activities.enumerated()), id: \.offset) { index, activity in
-                TerminalActivityLine(text: activity, isLast: index == activities.count - 1)
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(activities.enumerated()), id: \.element.id) { index, activity in
+                TerminalActivityLine(
+                    activity: activity,
+                    isLast: index == activities.count - 1,
+                    onTap: { onToggle(activity.id) }
+                )
             }
         }
         .padding(.vertical, 1)
     }
 }
 
+/// Une activité (outil) : spinner pendant l'exécution, ✓ ou ✗ à la fin.
+/// Un tap déplie les paramètres et le résultat, comme dans un terminal.
 struct TerminalActivityLine: View {
-    let text: String
+    let activity: Activity
     let isLast: Bool
+    let onTap: () -> Void
     @State private var visible = false
 
+    private var hasDetails: Bool { !activity.args.isEmpty || !activity.result.isEmpty }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(isLast ? "└─" : "├─")
-                .foregroundColor(Term.accent.opacity(0.7))
-            Text("✓")
-                .foregroundColor(Term.ok)
-            Text(text)
-                .foregroundColor(Term.muted)
-                .lineLimit(2)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 5) {
+            Button(action: onTap) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(isLast ? "└─" : "├─")
+                        .foregroundColor(Term.accent.opacity(0.7))
+                    status
+                    Text(activity.label)
+                        .foregroundColor(activity.failed ? Term.danger : (activity.running ? Term.text : Term.muted))
+                        .lineLimit(2)
+                    if hasDetails {
+                        Text(activity.expanded ? "▾" : "▸")
+                            .foregroundColor(Term.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(Term.mono(11))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasDetails)
+            .accessibilityLabel(activity.label)
+
+            if activity.expanded && hasDetails {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !activity.args.isEmpty {
+                        detailLine(prefix: "$", text: activity.args, color: Term.muted)
+                    }
+                    if !activity.result.isEmpty {
+                        detailLine(prefix: "→", text: activity.result,
+                                   color: activity.failed ? Term.danger : Term.text.opacity(0.85))
+                    }
+                }
+                .padding(.vertical, 7)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Term.panel.opacity(0.7)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Term.border.opacity(0.6), lineWidth: 1)
+                )
+                .padding(.leading, 18)
+            }
         }
-        .font(Term.mono(11))
         .opacity(visible ? 1 : 0)
         .offset(x: visible ? 0 : -6)
         .onAppear {
             withAnimation(.easeOut(duration: 0.22)) { visible = true }
         }
+        .animation(.easeInOut(duration: 0.18), value: activity.running)
+        .animation(.easeInOut(duration: 0.18), value: activity.expanded)
+        .animation(.easeInOut(duration: 0.18), value: activity.failed)
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if activity.running {
+            TerminalSpinner(size: 11)
+        } else if activity.failed {
+            Text("✗").foregroundColor(Term.danger)
+        } else {
+            Text("✓").foregroundColor(Term.ok)
+        }
+    }
+
+    private func detailLine(prefix: String, text: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(prefix).foregroundColor(Term.accent.opacity(0.8))
+            Text(text)
+                .foregroundColor(color)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(Term.mono(11))
     }
 }
 
@@ -1049,14 +1143,26 @@ struct ReasoningLine: View {
             .accessibilityLabel(thinking ? "Syntax réfléchit" : "Afficher la réflexion")
 
             if expanded && !text.isEmpty {
-                Text(text)
-                    .font(Term.mono(12))
-                    .foregroundColor(Term.muted)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(.leading, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(Rectangle().fill(Term.accent.opacity(0.5)).frame(width: 1), alignment: .leading)
+                HStack(alignment: .top, spacing: 8) {
+                    Rectangle()
+                        .fill(Term.accent.opacity(0.55))
+                        .frame(width: 2)
+                    Text(text)
+                        .font(Term.mono(12))
+                        .foregroundColor(Term.muted)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 9)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Term.panel.opacity(0.7)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Term.border.opacity(0.6), lineWidth: 1)
+                )
+                .padding(.leading, 2)
             }
         }
     }
@@ -1065,10 +1171,12 @@ struct ReasoningLine: View {
 /// Animation terminal : un spinner en braille (et un curseur clignotant optionnel).
 struct TerminalSpinner: View {
     var showCursor: Bool
+    var size: CGFloat = 12
     private let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
-    init(showCursor: Bool = false) {
+    init(showCursor: Bool = false, size: CGFloat = 12) {
         self.showCursor = showCursor
+        self.size = size
     }
 
     var body: some View {
@@ -1085,7 +1193,7 @@ struct TerminalSpinner: View {
                         .opacity(cursorOn ? 1 : 0)
                 }
             }
-            .font(Term.mono(12))
+            .font(Term.mono(size))
         }
     }
 }

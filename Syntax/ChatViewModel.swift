@@ -9,8 +9,20 @@ struct Message: Identifiable {
     var reasoning: String = ""
     var reasoningDone = true
     var reasoningExpanded = false
-    var activities: [String] = []
+    var activities: [Activity] = []
     var queued = false          // message en attente réseau (uniquement si l'appareil est vraiment hors ligne)
+}
+
+/// Une étape d'activité d'une réponse, affichée façon terminal sous le message.
+/// La ligne est cliquable : elle déplie les paramètres de l'outil et son résultat.
+struct Activity: Identifiable, Equatable {
+    let id: String
+    var label: String
+    var args: String = ""
+    var result: String = ""
+    var running = true
+    var failed = false
+    var expanded = false
 }
 
 struct Outgoing {
@@ -20,38 +32,64 @@ struct Outgoing {
 
 /// Filtre défensif côté app : si un contenu contient encore des balises de réflexion,
 /// elles sont dirigées vers la réflexion et jamais affichées dans la réponse.
+/// Gère aussi la réflexion sans balise d'ouverture (le modèle n'écrit que la fermeture).
 private struct ThinkingTagFilter {
+    private static let openTags: [[Character]] = [
+        Array("\u{3C}think\u{3E}"),
+        Array("\u{3C}thinking\u{3E}"),
+    ]
+    private static let closeTags: [[Character]] = [
+        Array("\u{3C}/think\u{3E}"),
+        Array("\u{3C}/thinking\u{3E}"),
+    ]
+
     private var inThink = false
-    private var pending: [Character] = []
-    private let openTag: [Character] = ["\u{3C}", "t", "h", "i", "n", "k", "\u{3E}"]
-    private let closeTag: [Character] = ["\u{3C}", "/", "t", "h", "i", "n", "k", "\u{3E}"]
-    /// Vrai dès qu'une balise d'ouverture a été vue : sinon une fermeture seule ferme une réflexion implicite.
+    /// Vrai dès qu'une structure de réflexion a été vue : une fermeture seule ferme
+    /// une réflexion implicite, mais ne doit pas reclasser la réponse ensuite.
     private var sawOpen = false
+    private var pending: [Character] = []
 
     mutating func feed(_ chunk: String, reasoning: inout String, answer: inout String) {
         pending.append(contentsOf: chunk)
         while true {
-            // Réflexion sans balise d'ouverture : le modèle n'écrit que «  response ».
-            if !inThink && !sawOpen, let close = firstIndex(of: closeTag),
-               close < (firstIndex(of: openTag) ?? Int.max) {
-                reasoning += String(pending[..<close])
-                pending.removeFirst(close + closeTag.count)
+            if inThink {
+                if let hit = firstIndex(of: Self.closeTags) {
+                    reasoning += String(pending[..<hit.index])
+                    pending.removeFirst(hit.index + hit.length)
+                    inThink = false
+                    sawOpen = true
+                    continue
+                }
+                let keep = partialSuffixLength(of: Self.closeTags)
+                let emitCount = pending.count - keep
+                if emitCount > 0 {
+                    reasoning += String(pending.prefix(emitCount))
+                    pending.removeFirst(emitCount)
+                }
+                break
+            }
+
+            let open = firstIndex(of: Self.openTags)
+            let close = firstIndex(of: Self.closeTags)
+            // Réflexion sans balise d'ouverture : tout ce qui précède la fermeture est
+            // de la réflexion, jamais de la réponse.
+            if let closeHit = close, !sawOpen, (open == nil || closeHit.index < open!.index) {
+                reasoning += String(pending[..<closeHit.index])
+                pending.removeFirst(closeHit.index + closeHit.length)
+                sawOpen = true
                 continue
             }
-            let tag = inThink ? closeTag : openTag
-            if let idx = firstIndex(of: tag) {
-                let before = String(pending[..<idx])
-                if inThink { reasoning += before } else { answer += before }
-                pending.removeFirst(idx + tag.count)
-                if !inThink { sawOpen = true }
-                inThink.toggle()
+            if let openHit = open {
+                answer += String(pending[..<openHit.index])
+                pending.removeFirst(openHit.index + openHit.length)
+                sawOpen = true
+                inThink = true
                 continue
             }
-            let keep = partialSuffixLength(of: tag)
+            let keep = partialSuffixLength(of: Self.openTags + Self.closeTags)
             let emitCount = pending.count - keep
             if emitCount > 0 {
-                let head = String(pending.prefix(emitCount))
-                if inThink { reasoning += head } else { answer += head }
+                answer += String(pending.prefix(emitCount))
                 pending.removeFirst(emitCount)
             }
             break
@@ -65,21 +103,47 @@ private struct ThinkingTagFilter {
         pending = []
     }
 
-    private func firstIndex(of tag: [Character]) -> Int? {
-        guard !tag.isEmpty, pending.count >= tag.count else { return nil }
-        let limit = pending.count - tag.count
-        for i in 0...limit where Array(pending[i..<(i + tag.count)]) == tag { return i }
+    /// Après un reclassement serveur (texte déplacé de la réponse vers la réflexion),
+    /// le tampon partiel appartenait au texte déplacé : on repart proprement en réponse.
+    mutating func realign() {
+        pending = []
+        inThink = false
+        sawOpen = true
+    }
+
+    /// Première balise trouvée parmi `tags`, insensible à la casse.
+    private func firstIndex(of tags: [[Character]]) -> (index: Int, length: Int)? {
+        guard !pending.isEmpty else { return nil }
+        for start in 0..<pending.count {
+            for tag in tags where matches(tag, at: start) {
+                return (start, tag.count)
+            }
+        }
         return nil
     }
 
-    private func partialSuffixLength(of tag: [Character]) -> Int {
+    /// Longueur du suffixe de `pending` qui peut être le début d'une des balises.
+    private func partialSuffixLength(of tags: [[Character]]) -> Int {
         guard !pending.isEmpty else { return 0 }
-        let maxLen = min(tag.count - 1, pending.count)
+        let maxLen = min(20, pending.count)
         guard maxLen > 0 else { return 0 }
         for len in stride(from: maxLen, through: 1, by: -1) {
-            if Array(pending.suffix(len)) == Array(tag.prefix(len)) { return len }
+            let start = pending.count - len
+            for tag in tags where len <= tag.count && matches(Array(tag.prefix(len)), at: start) {
+                return len
+            }
         }
         return 0
+    }
+
+    private func matches(_ tag: [Character], at start: Int) -> Bool {
+        guard start >= 0, start + tag.count <= pending.count else { return false }
+        for offset in 0..<tag.count {
+            let expected = String(tag[offset])
+            let actual = String(pending[start + offset]).lowercased()
+            if actual != expected { return false }
+        }
+        return true
     }
 }
 
@@ -87,23 +151,36 @@ private struct ThinkingTagFilter {
 /// jamais réapparaître dans le corps de la réponse après un rechargement.
 enum ThinkingText {
     static func split(_ text: String) -> (answer: String, reasoning: String) {
-        let pattern = "(?is)<think(?:ing)?>(.*?)(?:</think(?:ing)?>|$)"
+        let pattern = "(?is)\u{3C}think(?:ing)?\u{3E}(.*?)(?:\u{3C}/think(?:ing)?\u{3E}|$)"
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
             return (text, "")
         }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return (text, "") }
-        var reasoning = ""
-        let answer = NSMutableString(string: text)
-        for match in matches.reversed() {
-            if match.numberOfRanges > 1 {
-                reasoning = ns.substring(with: match.range(at: 1)) + reasoning
+        if !matches.isEmpty {
+            var reasoning = ""
+            let answer = NSMutableString(string: text)
+            for match in matches.reversed() {
+                if match.numberOfRanges > 1 {
+                    reasoning = ns.substring(with: match.range(at: 1)) + reasoning
+                }
+                answer.replaceCharacters(in: match.range, with: "")
             }
-            answer.replaceCharacters(in: match.range, with: "")
+            return (answer.trimmingCharacters(in: .whitespacesAndNewlines),
+                    reasoning.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        return (answer.trimmingCharacters(in: .whitespacesAndNewlines),
-                reasoning.trimmingCharacters(in: .whitespacesAndNewlines))
+        // Ancienne réponse enregistrée avec une réflexion sans balise d'ouverture :
+        // le texte avant la fermeture est de la réflexion.
+        let closePattern = "(?is)^(.*?)(?:\u{3C}/think(?:ing)?\u{3E})"
+        if let closeRegex = try? NSRegularExpression(pattern: closePattern),
+           let match = closeRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+           match.numberOfRanges > 1 {
+            let reasoning = ns.substring(with: match.range(at: 1))
+            let answer = ns.substring(from: match.range.location + match.range.length)
+            return (answer.trimmingCharacters(in: .whitespacesAndNewlines),
+                    reasoning.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return (text, "")
     }
 }
 
@@ -792,6 +869,83 @@ final class ChatViewModel: ObservableObject {
         currentSession.messages[i].reasoningExpanded.toggle()
     }
 
+    /// Déroule ou replie une activité (outil) d'un message de la session courante.
+    func toggleActivity(_ messageID: UUID, activityID: String) {
+        let session = currentSession
+        guard let i = session.messages.firstIndex(where: { $0.id == messageID }),
+              let j = session.messages[i].activities.firstIndex(where: { $0.id == activityID }) else { return }
+        session.messages[i].activities[j].expanded.toggle()
+    }
+
+    /// Applique un événement de flux (réflexion, réponse, activité) au message assistant.
+    /// Retourne vrai si un contenu a été appliqué.
+    private func applyStreamEvent(_ obj: [String: Any], to session: ChatSession, messageID: UUID,
+                                  filter: inout ThinkingTagFilter) -> Bool {
+        guard let i = session.messages.firstIndex(where: { $0.id == messageID }) else { return false }
+        var changed = false
+
+        // Reclassement : le texte provisoire émis en réflexion était en fait la réponse.
+        if let reclass = obj["rreset"] as? String, !reclass.isEmpty {
+            if session.messages[i].reasoning.hasSuffix(reclass) {
+                session.messages[i].reasoning.removeLast(reclass.count)
+            }
+            changed = true
+        }
+        // Reclassement inverse : la réponse provisoire était en fait de la réflexion.
+        // On retire du texte la partie commune avec le texte déplacé, puis on l'ajoute à la réflexion.
+        if let moved = obj["rmove"] as? String, !moved.isEmpty {
+            let current = Array(session.messages[i].text)
+            let movedChars = Array(moved)
+            var common = 0
+            while common < current.count, common < movedChars.count,
+                  current[current.count - 1 - common] == movedChars[movedChars.count - 1 - common] {
+                common += 1
+            }
+            if common > 0 { session.messages[i].text.removeLast(common) }
+            session.messages[i].reasoning += moved
+            session.messages[i].reasoningDone = true
+            filter.realign()
+            changed = true
+        }
+        if let r = obj["r"] as? String, !r.isEmpty {
+            session.messages[i].reasoning += r
+            session.messages[i].reasoningDone = false
+            changed = true
+        }
+        if let t = obj["t"] as? String, !t.isEmpty {
+            var newReasoning = session.messages[i].reasoning
+            var newText = session.messages[i].text
+            filter.feed(t, reasoning: &newReasoning, answer: &newText)
+            session.messages[i].reasoning = newReasoning
+            session.messages[i].text = newText
+            session.messages[i].reasoningDone = true
+            changed = true
+        }
+        if let label = obj["a"] as? String, !label.isEmpty {
+            let aid = (obj["aid"] as? String) ?? UUID().uuidString.lowercased()
+            let detail = (obj["d"] as? String) ?? ""
+            if let j = session.messages[i].activities.firstIndex(where: { $0.id == aid }) {
+                session.messages[i].activities[j].args = detail
+            } else {
+                // Ancien serveur sans identifiant : l'activité est déjà terminée.
+                let running = obj["aid"] != nil
+                session.messages[i].activities.append(
+                    Activity(id: aid, label: label, args: detail, running: running)
+                )
+            }
+            session.messages[i].reasoningDone = true
+            changed = true
+        }
+        if let aid = obj["ad"] as? String,
+           let j = session.messages[i].activities.firstIndex(where: { $0.id == aid }) {
+            session.messages[i].activities[j].running = false
+            session.messages[i].activities[j].failed = (obj["ok"] as? Bool == false)
+            if let detail = obj["d"] as? String { session.messages[i].activities[j].result = detail }
+            changed = true
+        }
+        return changed
+    }
+
     /// Reprend l'affichage d'une génération encore en cours côté serveur (après fermeture de l'app).
     func resumeIfRunning() async {
         await resumeIfRunning(for: currentSession)
@@ -827,20 +981,8 @@ final class ChatViewModel: ObservableObject {
                 if session.stopRequested { break }
                 guard let data = line.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let i = index() else { continue }
-                if let piece = obj["r"] as? String {
-                    session.messages[i].reasoning += piece
-                    session.messages[i].reasoningDone = false
-                }
-                if let piece = obj["t"] as? String {
-                    var nr = session.messages[i].reasoning
-                    var nt = session.messages[i].text
-                    filter.feed(piece, reasoning: &nr, answer: &nt)
-                    session.messages[i].reasoning = nr
-                    session.messages[i].text = nt
-                    session.messages[i].reasoningDone = true
-                }
-                if let a = obj["a"] as? String { session.messages[i].activities.append(a) }
+                      index() != nil else { continue }
+                _ = applyStreamEvent(obj, to: session, messageID: aID, filter: &filter)
                 if let title = obj["title"] as? String, !title.isEmpty { session.title = title }
                 if let err = obj["error"] as? String { session.errorText = err }
                 if obj["done"] as? Bool == true { break }
@@ -1005,29 +1147,14 @@ final class ChatViewModel: ObservableObject {
                 if session.stopRequested { break }
                 guard let data = line.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-                guard let i = index() else { break }
+                guard index() != nil else { break }
 
                 if obj["ack"] as? Bool == true || obj["conversationId"] != nil {
                     serverAcked = true
                     if let jid = obj["jobId"] as? String { session.activeJobID = jid }
                     if let cid = obj["conversationId"] as? String { adopt(serverID: cid, for: session) }
                 }
-                if let r = obj["r"] as? String, !r.isEmpty {
-                    session.messages[i].reasoning += r
-                    session.messages[i].reasoningDone = false
-                    gotData = true
-                }
-                if let t = obj["t"] as? String, !t.isEmpty {
-                    var newReasoning = session.messages[i].reasoning
-                    var newText = session.messages[i].text
-                    filter.feed(t, reasoning: &newReasoning, answer: &newText)
-                    session.messages[i].reasoning = newReasoning
-                    session.messages[i].text = newText
-                    session.messages[i].reasoningDone = true
-                    gotData = true
-                }
-                if let a = obj["a"] as? String {
-                    session.messages[i].activities.append(a)
+                if applyStreamEvent(obj, to: session, messageID: aID, filter: &filter) {
                     gotData = true
                 }
                 if let title = obj["title"] as? String, !title.isEmpty {
