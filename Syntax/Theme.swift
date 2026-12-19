@@ -35,11 +35,8 @@ enum Term {
         dark: UIColor(red: 0.50, green: 0.55, blue: 0.62, alpha: 1)
     )
     /// Jaune du logo : version plus foncée en mode clair pour rester lisible.
-    static let accent = adaptive(
-        light: UIColor(red: 0.78, green: 0.55, blue: 0.00, alpha: 1),
-        dark: UIColor(red: 1.00, green: 0.84, blue: 0.04, alpha: 1)
-    )
-    static let accentSoft = accent.opacity(0.14)
+    static var accent: Color { AccentChoice.current.color }
+    static var accentSoft: Color { accent.opacity(0.14) }
     static let onAccent = Color.black
     static let ok = adaptive(
         light: UIColor(red: 0.10, green: 0.55, blue: 0.30, alpha: 1),
@@ -91,5 +88,43 @@ struct AccentButtonStyle: ButtonStyle {
             )
             .opacity(configuration.isPressed ? 0.82 : 1)
             .scaleEffect(configuration.isPressed ? 0.99 : 1)
+    }
+}
+
+
+/// Couleur d'accent choisie dans les réglages (jaune = style terminal par défaut).
+enum AccentChoice: String, CaseIterable, Identifiable {
+    case yellow, red, green, blue, purple, pink, white, black
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .yellow: return "Jaune"
+        case .red: return "Rouge"
+        case .green: return "Vert"
+        case .blue: return "Bleu"
+        case .purple: return "Violet"
+        case .pink: return "Rose"
+        case .white: return "Blanc"
+        case .black: return "Noir"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .yellow: return Color(red: 1.00, green: 0.84, blue: 0.04)
+        case .red: return Color(red: 1.00, green: 0.27, blue: 0.27)
+        case .green: return Color(red: 0.29, green: 0.87, blue: 0.50)
+        case .blue: return Color(red: 0.25, green: 0.56, blue: 1.00)
+        case .purple: return Color(red: 0.66, green: 0.42, blue: 1.00)
+        case .pink: return Color(red: 1.00, green: 0.42, blue: 0.70)
+        case .white: return Color(red: 0.96, green: 0.96, blue: 0.96)
+        case .black: return Color(red: 0.12, green: 0.12, blue: 0.12)
+        }
+    }
+
+    static var current: AccentChoice {
+        AccentChoice(rawValue: UserDefaults.standard.string(forKey: AppSettings.accentKey) ?? "") ?? .yellow
     }
 }

@@ -8,6 +8,7 @@ enum AppSettings {
     static let faceIDKey = "faceIDEnabled"
     static let openLastChatKey = "openLastChat"
     static let speechSpeedKey = "speechSpeed"
+    static let accentKey = "accentChoice"
 }
 
 enum AppearanceMode: String, CaseIterable, Identifiable {
@@ -179,6 +180,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.speechSpeedKey) private var speechSpeedRaw = SpeechSpeed.normal.rawValue
     @AppStorage("tutorialSeen") private var tutorialSeen = true
     @State private var showTasks = false
+    @AppStorage(AppSettings.accentKey) private var accentRaw = AccentChoice.yellow.rawValue
 
     private var selectedFont: AIFont { AIFont(rawValue: aiFontRaw) ?? .nunito }
     private var appearance: AppearanceMode { AppearanceMode(rawValue: appearanceRaw) ?? .system }
@@ -422,8 +424,24 @@ struct SettingsView: View {
 
     // MARK: - Police des réponses
 
-    @ViewBuilder
     private var fontSection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+        section("// couleur d'accent") {
+            HStack(spacing: 12) {
+                ForEach(AccentChoice.allCases) { c in
+                    Button { accentRaw = c.rawValue } label: {
+                        Circle()
+                            .fill(c.color)
+                            .frame(width: 28, height: 28)
+                            .overlay(Circle().stroke(Term.text, lineWidth: accentRaw == c.rawValue ? 2 : 0).padding(-4))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(c.title)
+                }
+                Spacer()
+            }
+            .padding(14)
+        }
         section("// voix") {
             HStack(spacing: 8) {
                 ForEach(SpeechSpeed.allCases) { speed in
@@ -503,6 +521,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
         }
     }
 

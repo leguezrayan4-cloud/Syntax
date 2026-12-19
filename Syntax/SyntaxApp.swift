@@ -145,17 +145,24 @@ struct SyntaxApp: App {
 
 struct RootView: View {
     @ObservedObject var app: AppModel
+    @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue
+    @AppStorage(AppSettings.accentKey) private var accentRaw = AccentChoice.yellow.rawValue
+    @State private var introDone = false
 
     var body: some View {
         ZStack {
             Term.background.ignoresSafeArea()
+            if app.phase == .loading || !introDone {
+                LoadingScreen()
+            } else {
             switch app.phase {
             case .loading:
-                ProgressView().tint(Term.accent)
+                EmptyView()
             case .signedOut:
                 AuthView(app: app)
             case .guest, .user:
-                MainView(app: app)
+                MainView(app: app).id(accentRaw)
+            }
             }
             if app.locked {
                 LockView(app: app)
@@ -164,7 +171,28 @@ struct RootView: View {
             }
         }
         .overlay { ToastOverlay().zIndex(5) }
+        .onAppear { applyAppearance() }
+        .onChange(of: appearanceRaw) { _ in applyAppearance() }
+        .task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            introDone = true
+        }
         .task { await app.bootstrap() }
+    }
+
+    /// Applique le mode clair / sombre / système à toutes les fenêtres (y compris les feuilles de réglages).
+    private func applyAppearance() {
+        let mode = AppearanceMode(rawValue: appearanceRaw) ?? .system
+        let style: UIUserInterfaceStyle
+        switch mode {
+        case .system: style = .unspecified
+        case .light: style = .light
+        case .dark: style = .dark
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows { window.overrideUserInterfaceStyle = style }
+        }
     }
 }
 

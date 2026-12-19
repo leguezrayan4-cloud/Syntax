@@ -297,6 +297,12 @@ final class ChatViewModel: ObservableObject {
     }
 
     func delete(_ c: ServerConversation) async {
+        if currentID == c.id && !queue.isEmpty {
+            errorText = "Impossible de supprimer ce chat : un message est en attente."
+            Haptics.play(.error)
+            return
+        }
+        if currentID == c.id && isWriting { stopGeneration() }
         do {
             _ = try await API.send(OKReply.self, "DELETE", "api/conversations/\(c.id)")
             if currentID == c.id { newChat() }

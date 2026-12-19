@@ -66,23 +66,29 @@ struct MainView: View {
                         withAnimation(.easeOut(duration: 0.2)) { showDrawer = false }
                     },
                     onSettings: {
-                        withAnimation(.easeOut(duration: 0.2)) { showDrawer = false }
                         showSettings = true
                     },
                     onMemory: {
-                        withAnimation(.easeOut(duration: 0.2)) { showDrawer = false }
                         showMemory = true
                     },
                     onTrash: {
-                        withAnimation(.easeOut(duration: 0.2)) { showDrawer = false }
                         showTrash = true
                     }
                 )
                 .frame(width: 312)
                 .transition(.move(edge: .leading))
+                .zIndex(2)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: showDrawer)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded { v in
+                    if !showDrawer && v.translation.width > 90 && abs(v.translation.height) < 70 {
+                        withAnimation(.easeOut(duration: 0.2)) { showDrawer = true }
+                    }
+                }
+        )
         .task {
             await vm.refreshAll(silent: false)
             await vm.restoreLastChatIfNeeded()
@@ -238,29 +244,6 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if !vm.messages.isEmpty {
-                ShareLink(item: vm.exportText()) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Term.muted)
-                        .frame(width: 30, height: 32)
-                }
-                .accessibilityLabel("Partager la conversation")
-
-                Button {
-                    if let url = ConversationPDF.make(title: vm.displayTitle, messages: vm.messages) {
-                        pdfURL = url
-                        showPDFShare = true
-                    }
-                } label: {
-                    Image(systemName: "doc.richtext")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Term.muted)
-                        .frame(width: 30, height: 32)
-                }
-                .accessibilityLabel("Exporter en PDF")
-            }
-
             Button {
                 guard !vm.isWriting else { return }
                 editingMessageID = nil
@@ -277,6 +260,7 @@ struct MainView: View {
             .disabled(vm.isWriting)
             .accessibilityLabel("Nouvelle conversation")
 
+            if vm.canManageCurrent {
             Menu {
                 headerMenu
             } label: {
@@ -286,8 +270,17 @@ struct MainView: View {
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
-            .disabled(!vm.canManageCurrent || vm.isWriting)
             .accessibilityLabel("Options de la conversation")
+            } else {
+                Button { showSettings = true } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundColor(Term.muted)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Paramètres")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -933,7 +926,7 @@ struct MessageView: View {
             }
 
             if message.text.isEmpty && showCursor {
-                TerminalSpinner(label: message.reasoning.isEmpty ? "syntax réfléchit" : "syntax écrit")
+                TerminalSpinner(label: message.reasoning.isEmpty ? "syntax réfléchit" : "syntax écrit", showCursor: false)
             } else if !message.text.isEmpty || message.reasoning.isEmpty {
                 Text(answerText)
                     .font(aiFont.font(size: 17 * scale))
@@ -1027,7 +1020,7 @@ struct ReasoningLine: View {
                         Text("✓").foregroundColor(Term.ok)
                         Text("réflexion").foregroundColor(Term.muted)
                     } else {
-                        TerminalSpinner(label: "réflexion")
+                        TerminalSpinner(label: "réflexion", showCursor: false)
                     }
                     Text(expanded ? "▾" : "▸").foregroundColor(Term.muted)
                     Spacer(minLength: 0)
@@ -1054,6 +1047,7 @@ struct ReasoningLine: View {
 /// Animation terminal : un spinner en braille et un curseur qui clignote.
 struct TerminalSpinner: View {
     let label: String
+    var showCursor: Bool = true
     private let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
     var body: some View {
@@ -1066,10 +1060,12 @@ struct TerminalSpinner: View {
                 if !label.isEmpty {
                     Text(label).foregroundColor(Term.muted)
                 }
-                Rectangle()
-                    .fill(Term.accent)
-                    .frame(width: 7, height: 13)
-                    .opacity(cursorOn ? 1 : 0)
+                if showCursor {
+                    Rectangle()
+                        .fill(Term.accent)
+                        .frame(width: 7, height: 13)
+                        .opacity(cursorOn ? 1 : 0)
+                }
             }
             .font(Term.mono(12))
         }
