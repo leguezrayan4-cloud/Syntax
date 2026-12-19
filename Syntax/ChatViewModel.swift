@@ -23,7 +23,18 @@ struct Activity: Identifiable, Equatable {
     var running = true
     var failed = false
     var expanded = false
+    var subs: [ActivitySub] = []
 }
+
+/// Sous-ligne d'une activité (ex : un site visité pendant une recherche web).
+struct ActivitySub: Identifiable, Equatable {
+    let id = UUID()
+    var label: String
+    var text: String
+}
+
+/// Identifiant réservé à l'activité « Réflexion », toujours la première du journal.
+let reasoningActivityID = "reasoning"
 
 struct Outgoing {
     let bubbleID: UUID
@@ -869,6 +880,26 @@ final class ChatViewModel: ObservableObject {
         currentSession.messages[i].reasoningExpanded.toggle()
     }
 
+    /// Crée (dès le premier mot) ou met à jour la ligne d'activité « Réflexion », toujours en
+    /// première position du journal. Elle affiche le texte de la réflexion en direct, au fur et
+    /// à mesure qu'elle s'écrit, sans attendre que la réflexion soit terminée.
+    private func syncReasoningActivity(_ i: Int, in session: ChatSession) {
+        let reasoning = session.messages[i].reasoning
+        guard !reasoning.isEmpty else { return }
+        let running = !session.messages[i].reasoningDone
+        if let j = session.messages[i].activities.firstIndex(where: { $0.id == reasoningActivityID }) {
+            session.messages[i].activities[j].result = reasoning
+            session.messages[i].activities[j].running = running
+            session.messages[i].activities[j].label = running ? "Syntax réfléchit…" : "Réflexion"
+        } else {
+            session.messages[i].activities.insert(
+                Activity(id: reasoningActivityID, label: running ? "Syntax réfléchit…" : "Réflexion",
+                         result: reasoning, running: running),
+                at: 0
+            )
+        }
+    }
+
     /// Déroule ou replie une activité (outil) d'un message de la session courante.
     func toggleActivity(_ messageID: UUID, activityID: String) {
         let session = currentSession
@@ -889,6 +920,7 @@ final class ChatViewModel: ObservableObject {
             if session.messages[i].reasoning.hasSuffix(reclass) {
                 session.messages[i].reasoning.removeLast(reclass.count)
             }
+            syncReasoningActivity(i, in: session)
             changed = true
         }
         // Reclassement inverse : la réponse provisoire était en fait de la réflexion.
@@ -905,11 +937,13 @@ final class ChatViewModel: ObservableObject {
             session.messages[i].reasoning += moved
             session.messages[i].reasoningDone = true
             filter.realign()
+            syncReasoningActivity(i, in: session)
             changed = true
         }
         if let r = obj["r"] as? String, !r.isEmpty {
             session.messages[i].reasoning += r
             session.messages[i].reasoningDone = false
+            syncReasoningActivity(i, in: session)
             changed = true
         }
         if let t = obj["t"] as? String, !t.isEmpty {
@@ -919,6 +953,7 @@ final class ChatViewModel: ObservableObject {
             session.messages[i].reasoning = newReasoning
             session.messages[i].text = newText
             session.messages[i].reasoningDone = true
+            syncReasoningActivity(i, in: session)
             changed = true
         }
         if let label = obj["a"] as? String, !label.isEmpty {
@@ -941,6 +976,11 @@ final class ChatViewModel: ObservableObject {
             session.messages[i].activities[j].running = false
             session.messages[i].activities[j].failed = (obj["ok"] as? Bool == false)
             if let detail = obj["d"] as? String { session.messages[i].activities[j].result = detail }
+            if let subs = obj["sub"] as? [[String: Any]] {
+                session.messages[i].activities[j].subs = subs.map {
+                    ActivitySub(label: ($0["label"] as? String) ?? "", text: ($0["text"] as? String) ?? "")
+                }
+            }
             changed = true
         }
         return changed

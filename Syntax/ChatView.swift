@@ -21,6 +21,7 @@ struct MainView: View {
     @State private var showTrash = false
     @State private var showSearch = false
     @State private var searchTarget: UUID?
+    @State private var isNearBottom = true
 
     @State private var editingMessageID: UUID?
     @State private var editText = ""
@@ -373,6 +374,7 @@ struct MainView: View {
 
     private var messagesList: some View {
         ScrollViewReader { proxy in
+            GeometryReader { outerGeo in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if vm.messages.isEmpty {
@@ -403,21 +405,45 @@ struct MainView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
+                .background(
+                    GeometryReader { innerGeo in
+                        Color.clear.preference(
+                            key: ScrollBottomDistanceKey.self,
+                            value: innerGeo.frame(in: .named("chatScroll")).maxY - outerGeo.size.height
+                        )
+                    }
+                )
+            }
+            .coordinateSpace(name: "chatScroll")
+            .onPreferenceChange(ScrollBottomDistanceKey.self) { distance in
+                // On considère qu'on est « en bas » avec une petite marge de tolérance.
+                isNearBottom = distance < 120
             }
             .scrollDismissesKeyboard(.interactively)
             .onTapGesture { dismissKeyboard() }
+            // Pendant le streaming (texte, réflexion, activités) : on ne suit que si l'utilisateur
+            // n'a pas remonté manuellement, pour ne jamais le téléporter en bas malgré lui.
             .onChange(of: vm.messages.last?.text) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.messages.last?.reasoning) { _ in scrollToBottom(proxy) }
             .onChange(of: streamingText) { _ in scrollToBottom(proxy) }
             .onChange(of: streamingReasoning) { _ in scrollToBottom(proxy) }
             .onChange(of: streamingActivitiesCount) { _ in scrollToBottom(proxy) }
-            .onChange(of: vm.streamingID) { _ in scrollToBottom(proxy) }
-            .onChange(of: vm.messages.count) { _ in scrollToBottom(proxy) }
-            .onChange(of: vm.currentSessionToken) { _ in scrollToBottom(proxy) }
+            // Évènements discrets (nouveau message envoyé, nouvelle génération, changement de chat) :
+            // on force le défilement, c'est une action volontaire de l'utilisateur.
+            .onChange(of: vm.streamingID) { _ in isNearBottom = true; scrollToBottom(proxy, force: true) }
+            .onChange(of: vm.messages.count) { _ in isNearBottom = true; scrollToBottom(proxy, force: true) }
+            .onChange(of: vm.currentSessionToken) { _ in isNearBottom = true; scrollToBottom(proxy, force: true) }
             .onChange(of: searchTarget) { id in
                 if let id { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
             }
+            }
         }
+    }
+
+    /// Mesure la distance entre le bas du contenu et le bas de la zone visible.
+    private struct ScrollBottomDistanceKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
     }
 
     private var streamingText: String? {
@@ -437,9 +463,14 @@ struct MainView: View {
 
     /// Fait défiler vers la réponse en cours de streaming si elle existe (même
     /// lorsqu'un message mis en file d'attente la suit), sinon vers le dernier message.
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+    /// Sauf si `force`, ne défile que si l'utilisateur n'a pas remonté manuellement
+    /// dans la conversation (pour ne jamais le téléporter en bas malgré lui).
+    private func scrollToBottom(_ proxy: ScrollViewProxy, force: Bool = false) {
+        guard force || isNearBottom else { return }
         guard let id = vm.streamingID ?? vm.messages.last?.id else { return }
-        proxy.scrollTo(id, anchor: .bottom)
+        withAnimation(.easeOut(duration: 0.15)) {
+            proxy.scrollTo(id, anchor: .bottom)
+        }
     }
 
     private var emptyState: some View {
@@ -710,7 +741,8 @@ struct MainView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(dictation.isRecording ? "Arrêter la dictée" : "Dicter le message")
 
-            // Pendant une génération : bouton d'arrêt toujours accessible, même si du texte est saisi.
+            // Une génération est en cours dans ce chat : le bouton d'arrêt remplace entièrement
+            // le bouton d'envoi (au lieu de s'afficher à côté), pour éviter toute confusion.
             if vm.isWriting {
                 Button { vm.stopGeneration() } label: {
                     ZStack {
@@ -724,21 +756,21 @@ struct MainView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Arrêter la génération")
-            }
-
-            // Envoi (ou mise en file d'attente pendant une génération).
-            Button(action: sendCurrent) {
-                ZStack {
-                    Circle().fill(canSend ? Term.accent : Term.panelElevated)
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15 * scale, weight: .bold))
-                        .foregroundColor(canSend ? Term.onAccent : Term.muted)
+            } else {
+                // Envoi, uniquement quand aucune génération n'est en cours.
+                Button(action: sendCurrent) {
+                    ZStack {
+                        Circle().fill(canSend ? Term.accent : Term.panelElevated)
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15 * scale, weight: .bold))
+                            .foregroundColor(canSend ? Term.onAccent : Term.muted)
+                    }
+                    .frame(width: 38 * scale, height: 38 * scale)
+                    .overlay(Circle().stroke(canSend ? Color.clear : Term.border, lineWidth: 1))
                 }
-                .frame(width: 38 * scale, height: 38 * scale)
-                .overlay(Circle().stroke(canSend ? Color.clear : Term.border, lineWidth: 1))
+                .disabled(!canSend)
+                .accessibilityLabel("Envoyer")
             }
-            .disabled(!canSend)
-            .accessibilityLabel(vm.isWriting ? "Envoyer (mise en file d'attente)" : "Envoyer")
         }
     }
 
@@ -911,15 +943,10 @@ struct MessageView: View {
 
     private var assistantMessage: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Ligne de réflexion : une seule animation, à droite de « Syntax réfléchit ».
-            // Le contenu de la réflexion reste séparé de la réponse, sous cette ligne cliquable.
-            if !message.reasoning.isEmpty || isThinking {
-                ReasoningLine(
-                    thinking: isThinking,
-                    expanded: message.reasoningExpanded,
-                    text: message.reasoning,
-                    onTap: onToggleReasoning
-                )
+            // Avant le tout premier contenu (ni réflexion, ni outil, ni texte) : indicateur simple.
+            // Dès que la réflexion démarre, elle devient sa propre ligne d'activité ci-dessous.
+            if message.activities.isEmpty && message.text.isEmpty && showCursor {
+                ReasoningLine(thinking: true, expanded: false, text: "", onTap: {})
             }
 
             // Journal d'activité style terminal (outils…) : chaque ligne est cliquable
@@ -1029,7 +1056,7 @@ struct TerminalActivityLine: View {
     let onTap: () -> Void
     @State private var visible = false
 
-    private var hasDetails: Bool { !activity.args.isEmpty || !activity.result.isEmpty }
+    private var hasDetails: Bool { !activity.args.isEmpty || !activity.result.isEmpty || !activity.subs.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -1062,6 +1089,10 @@ struct TerminalActivityLine: View {
                     if !activity.result.isEmpty {
                         detailLine(prefix: "→", text: activity.result,
                                    color: activity.failed ? Term.danger : Term.text.opacity(0.85))
+                    }
+                    // Sous-lignes (ex : sites visités pendant une recherche web).
+                    ForEach(activity.subs) { sub in
+                        detailLine(prefix: "•", text: "\(sub.label) : \(sub.text)", color: Term.muted)
                     }
                 }
                 .padding(.vertical, 7)
