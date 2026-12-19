@@ -20,11 +20,8 @@ targets:
           - "**/*.yml"
           - "**/.DS_Store"
           - "Fonts/**"
-    resources:
-      - path: Syntax/Fonts/Nunito-Regular.ttf
-      - path: Syntax/Fonts/EduVICWANTHand-Regular.ttf
-      - path: Syntax/Fonts/RobotoSlab-Regular.ttf
-      - path: Syntax/Fonts/JetBrainsMono-Regular.ttf
+      - path: Syntax/Fonts
+        buildPhase: resources
     info:
       path: Info.plist
       properties:

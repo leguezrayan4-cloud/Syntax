@@ -106,13 +106,13 @@ struct MainView: View {
         .task {
             await vm.refreshAll(silent: false)
             await vm.restoreLastChatIfNeeded()
-            // Actualisation silencieuse en arrière-plan + envoi automatique de la file d'attente.
+            // Actualisation silencieuse en arrière-plan + envoi automatique des files d'attente.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 if Task.isCancelled { break }
                 // On lit l'état réel de l'app (la valeur capturée de scenePhase peut être ancienne).
                 if UIApplication.shared.applicationState == .active {
-                    if !vm.queue.isEmpty && !vm.isWriting { await vm.drain() }
+                    vm.resumePendingQueues()
                     await vm.refreshAll(silent: true)
                 }
             }
@@ -122,11 +122,10 @@ struct MainView: View {
                 // Raccourci Siri « Nouvelle conversation » : ouvre un chat vide.
                 if UserDefaults.standard.bool(forKey: "pendingNewChat") {
                     UserDefaults.standard.set(false, forKey: "pendingNewChat")
-                    if !vm.isWriting { vm.newChat() }
+                    editingMessageID = nil
+                    vm.newChat()
                 }
-                if !vm.queue.isEmpty && !vm.isWriting {
-                    Task { await vm.drain() }
-                }
+                vm.resumePendingQueues()
                 Task {
                     await vm.refreshAll(silent: true)
                     await vm.resumeIfRunning()
@@ -135,6 +134,11 @@ struct MainView: View {
                 dictation.stop()
                 speech.stop()
             }
+        }
+        .onChange(of: vm.currentSessionToken) { _ in
+            // Changement de conversation : on abandonne une éventuelle modification en cours.
+            editingMessageID = nil
+            editText = ""
         }
         .onDisappear {
             dictation.stop()
@@ -259,7 +263,6 @@ struct MainView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                guard !vm.isWriting else { return }
                 editingMessageID = nil
                 editText = ""
                 vm.input = ""
@@ -269,33 +272,23 @@ struct MainView: View {
             } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(vm.isWriting ? Term.muted.opacity(0.45) : Term.muted)
+                    .foregroundColor(Term.muted)
                     .frame(width: 30, height: 32)
+                    .contentShape(Rectangle())
             }
-            .disabled(vm.isWriting)
             .accessibilityLabel("Nouvelle conversation")
 
-            if vm.canManageCurrent {
+            // Menu « … » toujours cliquable, même pendant une génération ou sur un brouillon.
             Menu {
                 headerMenu
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 19, weight: .medium))
-                    .foregroundColor(vm.canManageCurrent ? Term.text : Term.muted.opacity(0.5))
+                    .foregroundColor(Term.text)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Options de la conversation")
-            } else {
-                Button { showSettings = true } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundColor(Term.muted)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Paramètres")
-            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -310,24 +303,28 @@ struct MainView: View {
         } label: {
             Label("Rechercher dans le chat", systemImage: "magnifyingglass")
         }
+        .disabled(vm.messages.isEmpty)
         Button {
             Task { await vm.togglePinCurrent() }
         } label: {
             Label(vm.currentIsPinned ? "Désépingler" : "Épingler",
                   systemImage: vm.currentIsPinned ? "pin.slash" : "pin")
         }
+        .disabled(!vm.canManageCurrent)
         Button {
             Task { await vm.toggleLockCurrent() }
         } label: {
             Label(vm.currentIsLocked ? "Déverrouiller le chat" : "Verrouiller le chat",
                   systemImage: vm.currentIsLocked ? "lock.open" : "lock")
         }
+        .disabled(!vm.canManageCurrent)
         Button {
             promptText = vm.displayTitle
             textPrompt = .rename
         } label: {
             Label("Renommer", systemImage: "pencil")
         }
+        .disabled(!vm.canManageCurrent)
         Menu {
             if vm.projects.isEmpty {
                 Text("Aucun projet disponible")
@@ -362,6 +359,13 @@ struct MainView: View {
             showDeleteConfirm = true
         } label: {
             Label("Supprimer", systemImage: "trash")
+        }
+        .disabled(vm.currentID == nil)
+        Divider()
+        Button {
+            showSettings = true
+        } label: {
+            Label("Réglages", systemImage: "gearshape")
         }
     }
 
@@ -407,6 +411,7 @@ struct MainView: View {
             .onChange(of: streamingReasoning) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.streamingID) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.messages.count) { _ in scrollToBottom(proxy) }
+            .onChange(of: vm.currentSessionToken) { _ in scrollToBottom(proxy) }
             .onChange(of: searchTarget) { id in
                 if let id { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
             }
@@ -472,8 +477,7 @@ struct MainView: View {
 
 
     private func toggleReasoning(_ id: UUID) {
-        guard let i = vm.messages.firstIndex(where: { $0.id == id }) else { return }
-        vm.messages[i].reasoningExpanded.toggle()
+        vm.toggleReasoning(id)
         Haptics.play(.navigation)
     }
 
@@ -484,7 +488,9 @@ struct MainView: View {
     }
 
     private func startEditing(_ message: Message) {
-        guard !vm.isWriting, message.role == "user" else { return }
+        // Modifier un message reste possible même pendant une génération :
+        // l'envoi arrêtera proprement la génération en cours avant de renvoyer.
+        guard message.role == "user" else { return }
         if dictation.isRecording { dictation.stop() }
         editingMessageID = message.id
         vm.input = message.text
@@ -660,7 +666,7 @@ struct MainView: View {
                         .font(Term.mono(15 * scale))
                         .foregroundColor(Term.accent)
                         .padding(.leading, 12)
-                    TextField("écris un message…", text: $vm.input, axis: .vertical)
+                    TextField(editingMessageID != nil ? "Modifie ton message…" : "écris un message…", text: $vm.input, axis: .vertical)
                         .focused($inputFocused)
                         .font(Term.mono(15 * scale))
                         .foregroundColor(Term.text)
@@ -692,48 +698,35 @@ struct MainView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(dictation.isRecording ? "Arrêter la dictée" : "Dicter le message")
 
-            if vm.isWriting && !hasText && !dictation.isRecording {
-                // Pendant une génération sans texte : bouton d'arrêt.
+            // Pendant une génération : bouton d'arrêt toujours accessible, même si du texte est saisi.
+            if vm.isWriting {
                 Button { vm.stopGeneration() } label: {
                     ZStack {
-                        Circle().fill(Term.panelElevated)
+                        Circle().fill(Term.danger.opacity(0.14))
                         Image(systemName: "stop.fill")
-                            .font(.system(size: 13 * scale, weight: .bold))
-                            .foregroundColor(Term.text)
+                            .font(.system(size: 12 * scale, weight: .bold))
+                            .foregroundColor(Term.danger)
                     }
                     .frame(width: 38 * scale, height: 38 * scale)
-                    .overlay(Circle().stroke(Term.accent.opacity(0.6), lineWidth: 1))
+                    .overlay(Circle().stroke(Term.danger.opacity(0.55), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Arrêter la génération")
-            } else if vm.isWriting && !dictation.isRecording {
-                // Envoi possible pendant la génération : le message rejoint la file d'attente.
-                Button(action: sendCurrent) {
-                    ZStack {
-                        Circle().fill(canSend ? Term.accent : Term.panelElevated)
-                        Image(systemName: canSend ? "arrow.up" : "arrow.up")
-                            .font(.system(size: 14 * scale, weight: .bold))
-                            .foregroundColor(canSend ? Term.onAccent : Term.muted)
-                    }
-                    .frame(width: 38 * scale, height: 38 * scale)
-                    .overlay(Circle().stroke(canSend ? Color.clear : Term.border, lineWidth: 1))
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Envoyer (mise en file d'attente)")
-            } else {
-                Button(action: sendCurrent) {
-                    ZStack {
-                        Circle().fill(canSend ? Term.accent : Term.panelElevated)
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 15 * scale, weight: .bold))
-                            .foregroundColor(canSend ? Term.onAccent : Term.muted)
-                    }
-                    .frame(width: 38 * scale, height: 38 * scale)
-                    .overlay(Circle().stroke(canSend ? Color.clear : Term.border, lineWidth: 1))
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Envoyer")
             }
+
+            // Envoi (ou mise en file d'attente pendant une génération).
+            Button(action: sendCurrent) {
+                ZStack {
+                    Circle().fill(canSend ? Term.accent : Term.panelElevated)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 15 * scale, weight: .bold))
+                        .foregroundColor(canSend ? Term.onAccent : Term.muted)
+                }
+                .frame(width: 38 * scale, height: 38 * scale)
+                .overlay(Circle().stroke(canSend ? Color.clear : Term.border, lineWidth: 1))
+            }
+            .disabled(!canSend)
+            .accessibilityLabel(vm.isWriting ? "Envoyer (mise en file d'attente)" : "Envoyer")
         }
     }
 
@@ -767,66 +760,6 @@ struct MainView: View {
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Term.panelElevated))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Term.accent.opacity(0.45), lineWidth: 1))
-    }
-
-    private func editingBar(_ scale: CGFloat) -> some View {
-        let hasText = !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: 8) {
-            Image(systemName: "pencil")
-                .font(.system(size: 14 * scale, weight: .semibold))
-                .foregroundColor(Term.accent)
-                .frame(width: 38 * scale, height: 38 * scale)
-                .background(Circle().fill(Term.accentSoft))
-            HStack(alignment: .center, spacing: 8) {
-                Text("Modifier")
-                    .font(Term.mono(11))
-                    .foregroundColor(Term.accent)
-                    .padding(.leading, 12)
-                TextField("Modifier le message", text: $editText, axis: .vertical)
-                    .focused($inputFocused)
-                    .font(Term.mono(15 * scale))
-                    .foregroundColor(Term.text)
-                    .lineLimit(1...4)
-                    .padding(.vertical, 10)
-                    .padding(.trailing, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minHeight: 42 * scale, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 21, style: .continuous).fill(Term.background))
-            .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(Term.accent.opacity(0.65), lineWidth: 1))
-
-            Button {
-                Haptics.play(.navigation)
-                editingMessageID = nil
-                editText = ""
-                vm.input = ""
-                inputFocused = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13 * scale, weight: .bold))
-                    .foregroundColor(Term.text)
-                    .frame(width: 38 * scale, height: 38 * scale)
-                    .background(Circle().fill(Term.panelElevated))
-                    .overlay(Circle().stroke(Term.border, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Annuler la modification")
-
-            Button {
-                confirmEdit()
-            } label: {
-                ZStack {
-                    Circle().fill(hasText && !vm.isWriting ? Term.accent : Term.panelElevated)
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15 * scale, weight: .bold))
-                        .foregroundColor(hasText && !vm.isWriting ? Term.onAccent : Term.muted)
-                }
-                .frame(width: 38 * scale, height: 38 * scale)
-                .overlay(Circle().stroke(hasText && !vm.isWriting ? Color.clear : Term.border, lineWidth: 1))
-            }
-            .disabled(!hasText || vm.isWriting)
-            .accessibilityLabel("Enregistrer et renvoyer le message")
-        }
     }
 
     private func toggleDictation() {
@@ -935,9 +868,8 @@ struct MessageView: View {
                 if !isEditing {
                     HStack(spacing: 5) {
                         actionChip("Copier", icon: "doc.on.doc", action: onCopy)
-                        actionChip("Modifier", icon: "pencil", action: onEdit, disabled: busy)
+                        actionChip("Modifier", icon: "pencil", action: onEdit)
                     }
-                    .opacity(busy ? 0.55 : 1)
                     .padding(.trailing, 2)
                 }
             }
@@ -945,47 +877,34 @@ struct MessageView: View {
         .contextMenu {
             Button { onCopy() } label: { Label("Copier", systemImage: "doc.on.doc") }
             Button { onEdit() } label: { Label("Modifier", systemImage: "pencil") }
-                .disabled(busy)
         }
     }
 
     // MARK: Réponses de Syntax
 
+    private var isThinking: Bool { showCursor && message.text.isEmpty }
+
     private var assistantMessage: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10, weight: .semibold))
-                Text("Syntax")
-                    .font(Term.mono(11))
-                    .fontWeight(.semibold)
-            }
-            .foregroundColor(Term.accent)
-
-            ForEach(Array(message.activities.enumerated()), id: \.offset) { _, act in
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Term.ok)
-                    Text(act)
-                        .font(Term.mono(12))
-                        .foregroundColor(Term.muted)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            // Journal d'activité style terminal : chaque étape s'affiche avec une animation.
+            if !message.activities.isEmpty {
+                TerminalActivityLog(activities: message.activities)
             }
 
-            if !message.reasoning.isEmpty {
+            // Ligne de réflexion : une seule animation, à droite de « Syntax réfléchit ».
+            // Le contenu de la réflexion reste séparé de la réponse.
+            if !message.reasoning.isEmpty || isThinking {
                 ReasoningLine(
-                    done: message.reasoningDone,
+                    thinking: isThinking,
                     expanded: message.reasoningExpanded,
                     text: message.reasoning,
                     onTap: onToggleReasoning
                 )
             }
 
-            if message.text.isEmpty && showCursor {
-                TerminalSpinner(label: message.reasoning.isEmpty ? "syntax réfléchit" : "syntax écrit", showCursor: false)
-            } else if !message.text.isEmpty || message.reasoning.isEmpty {
-                Text(answerText)
+            // Réponse (police IA appliquée uniquement ici) ; curseur à droite pendant l'écriture.
+            if !message.text.isEmpty {
+                answerText
                     .font(aiFont.font(size: 17 * scale))
                     .foregroundColor(Term.text)
                     .lineSpacing(4)
@@ -995,7 +914,6 @@ struct MessageView: View {
 
             if !message.text.isEmpty {
                 assistantActions
-                    .opacity(busy ? 0.55 : 1)
             }
         }
         .contextMenu {
@@ -1006,25 +924,22 @@ struct MessageView: View {
         }
     }
 
-    private var answerText: String {
-        if message.text.isEmpty {
-            return showCursor ? "…" : ""
-        }
-        return message.text + (showCursor ? " ▌" : "")
+    /// Texte de la réponse, suivi du curseur bloc uniquement pendant l'écriture.
+    private var answerText: Text {
+        Text(message.text) + Text(showCursor ? " ▌" : "").foregroundColor(Term.accent)
     }
 
     private var assistantActions: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
-                actionChip("Copier", icon: "doc.on.doc", action: onCopy, disabled: busy)
+                actionChip("Copier", icon: "doc.on.doc", action: onCopy)
                 actionChip("Réessayer", icon: "arrow.clockwise", action: onRetry, disabled: busy)
                 actionChip("Lecture à voix haute",
                            icon: speaking ? "stop.fill" : "speaker.wave.2.fill",
                            action: onSpeak,
-                           active: speaking,
-                           disabled: busy)
+                           active: speaking)
 
-                // « ... » : mêmes options que sous la réponse, avec icônes.
+                // « ... » : mêmes options que sous la réponse, avec icônes. Toujours cliquable.
                 Menu {
                     Button { onCopy() } label: { Label("Copier", systemImage: "doc.on.doc") }
                     Button { onRetry() } label: { Label("Réessayer", systemImage: "arrow.clockwise") }
@@ -1042,7 +957,6 @@ struct MessageView: View {
                                 .stroke(Term.border.opacity(0.8), lineWidth: 1)
                         )
                 }
-                .disabled(busy)
                 .accessibilityLabel("Plus d'options")
             }
             .padding(.vertical, 1)
@@ -1061,10 +975,51 @@ struct MessageView: View {
     }
 }
 
-/// Ligne « Réflexion » : en cours, puis terminée. Un tap la déroule pour lire le texte.
+/// Journal des outils / étapes d'une réponse, façon terminal : chaque ligne apparaît
+/// avec un léger glissement et un fondu.
+struct TerminalActivityLog: View {
+    let activities: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(activities.enumerated()), id: \.offset) { index, activity in
+                TerminalActivityLine(text: activity, isLast: index == activities.count - 1)
+            }
+        }
+        .padding(.vertical, 1)
+    }
+}
+
+struct TerminalActivityLine: View {
+    let text: String
+    let isLast: Bool
+    @State private var visible = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(isLast ? "└─" : "├─")
+                .foregroundColor(Term.accent.opacity(0.7))
+            Text("✓")
+                .foregroundColor(Term.ok)
+            Text(text)
+                .foregroundColor(Term.muted)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .font(Term.mono(11))
+        .opacity(visible ? 1 : 0)
+        .offset(x: visible ? 0 : -6)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.22)) { visible = true }
+        }
+    }
+}
+
+/// Ligne « Réflexion » : en cours (« Syntax réfléchit » + unique animation à droite),
+/// puis terminée. Un tap la déroule pour lire le texte.
 /// La réflexion n'est jamais affichée dans le corps de la réponse.
 struct ReasoningLine: View {
-    let done: Bool
+    let thinking: Bool
     let expanded: Bool
     let text: String
     let onTap: () -> Void
@@ -1073,25 +1028,31 @@ struct ReasoningLine: View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: onTap) {
                 HStack(spacing: 6) {
-                    if done {
+                    if thinking {
+                        Text("Syntax réfléchit")
+                            .foregroundColor(Term.muted)
+                        TerminalSpinner()
+                    } else {
                         Text("✓").foregroundColor(Term.ok)
                         Text("réflexion").foregroundColor(Term.muted)
-                    } else {
-                        TerminalSpinner(label: "réflexion", showCursor: false)
                     }
-                    Text(expanded ? "▾" : "▸").foregroundColor(Term.muted)
+                    if !text.isEmpty {
+                        Text(expanded ? "▾" : "▸").foregroundColor(Term.muted)
+                    }
                     Spacer(minLength: 0)
                 }
                 .font(Term.mono(12))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(done ? "Afficher la réflexion" : "Réflexion en cours")
+            .disabled(text.isEmpty)
+            .accessibilityLabel(thinking ? "Syntax réfléchit" : "Afficher la réflexion")
 
-            if expanded {
+            if expanded && !text.isEmpty {
                 Text(text)
                     .font(Term.mono(12))
                     .foregroundColor(Term.muted)
+                    .lineSpacing(3)
                     .textSelection(.enabled)
                     .padding(.leading, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1101,26 +1062,26 @@ struct ReasoningLine: View {
     }
 }
 
-/// Animation terminal : un spinner en braille et un curseur qui clignote.
+/// Animation terminal : un spinner en braille (et un curseur clignotant optionnel).
 struct TerminalSpinner: View {
-    let label: String
-    var showCursor: Bool = true
+    var showCursor: Bool
     private let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    init(showCursor: Bool = false) {
+        self.showCursor = showCursor
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.08)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             let frame = frames[Int(t * 12) % frames.count]
             let cursorOn = Int(t * 2) % 2 == 0
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Text(frame).foregroundColor(Term.accent)
-                if !label.isEmpty {
-                    Text(label).foregroundColor(Term.muted)
-                }
                 if showCursor {
                     Rectangle()
                         .fill(Term.accent)
-                        .frame(width: 7, height: 13)
+                        .frame(width: 7, height: 12)
                         .opacity(cursorOn ? 1 : 0)
                 }
             }

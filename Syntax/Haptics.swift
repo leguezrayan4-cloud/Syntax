@@ -24,7 +24,8 @@ enum Haptics {
     static let enabledKey = "hapticsEnabled"
 
     static var isEnabled: Bool {
-        (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? true
+        // true par défaut (valeur enregistrée au lancement) ; false dès que l'interrupteur est désactivé.
+        UserDefaults.standard.bool(forKey: enabledKey)
     }
 
     /// Joue le retour haptique adapté à la catégorie, sauf si l'utilisateur a

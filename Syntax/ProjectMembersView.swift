@@ -82,7 +82,6 @@ struct ProjectMembersView: View {
             }
             .padding(16)
         }
-        .preferredColorScheme(.dark)
         .task { await load() }
     }
 

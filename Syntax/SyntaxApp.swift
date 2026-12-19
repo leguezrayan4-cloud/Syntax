@@ -126,6 +126,12 @@ struct SyntaxApp: App {
     @StateObject private var app = AppModel()
 
     init() {
+        // Valeurs par défaut enregistrées avant tout accès : les interrupteurs sont actifs au premier lancement.
+        UserDefaults.standard.register(defaults: [
+            Haptics.enabledKey: true,
+            AppSettings.openLastChatKey: true,
+            ToastCenter.enabledKey: true,
+        ])
         BundledFonts.register()
     }
     @AppStorage(AppSettings.appearanceKey) private var appearanceRaw = AppearanceMode.system.rawValue

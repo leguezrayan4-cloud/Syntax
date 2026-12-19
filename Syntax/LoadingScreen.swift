@@ -17,7 +17,6 @@ struct LoadingScreen: View {
                 LoadingFrame(time: context.date.timeIntervalSinceReferenceDate, cmd: cmd, lines: lines)
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 

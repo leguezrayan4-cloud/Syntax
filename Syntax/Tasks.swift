@@ -58,7 +58,6 @@ struct TasksView: View {
             }
             .padding(16)
         }
-        .preferredColorScheme(.dark)
         .sheet(isPresented: $adding) {
             NewTaskView { await load() }
         }
@@ -141,6 +140,7 @@ struct NewTaskView: View {
                     labeled("question") {
                         TextEditor(text: $prompt)
                             .font(Term.mono(14)).foregroundColor(Term.text)
+                            .scrollContentBackground(.hidden)
                             .frame(minHeight: 100)
                             .padding(8)
                             .background(Term.panelElevated)
@@ -192,7 +192,6 @@ struct NewTaskView: View {
                 .padding(16)
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func labeled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {

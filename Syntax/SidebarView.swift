@@ -118,7 +118,6 @@ struct SidebarView: View {
                 .foregroundColor(Term.accent)
             Spacer()
             Button {
-                guard !vm.isWriting else { return }
                 Haptics.play(.navigation)
                 vm.newChat()
                 onClose()
@@ -133,10 +132,10 @@ struct SidebarView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(Capsule().fill(Term.accentSoft))
+                .overlay(Capsule().stroke(Term.accent.opacity(0.45), lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .disabled(vm.isWriting)
-            .opacity(vm.isWriting ? 0.45 : 1)
+            .accessibilityLabel("Nouvelle conversation")
 
             Button {
                 Haptics.play(.navigation)
@@ -296,7 +295,7 @@ struct SidebarView: View {
                     Text("Corbeille")
                         .font(Term.mono(13))
                         .foregroundColor(Term.text)
-                    Text("Récupérer une conversation · 30 jours")
+                    Text("Chats et projets · 30 jours")
                         .font(Term.mono(10))
                         .foregroundColor(Term.muted)
                         .lineLimit(1)
@@ -308,7 +307,7 @@ struct SidebarView: View {
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Term.panelElevated))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.danger.opacity(0.25), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.danger.opacity(0.35), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -382,7 +381,7 @@ struct SidebarView: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Term.panelElevated))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.accent.opacity(0.4), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Term.accent.opacity(0.55), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -410,6 +409,8 @@ struct SidebarView: View {
 
     private func conversationRow(_ c: ServerConversation, showProject: Bool) -> some View {
         let isCurrent = c.id == vm.currentID
+        let writing = vm.isWriting(in: c.id)
+        let pending = vm.hasPendingQueue(in: c.id)
         return Button {
             openConversation(c)
         } label: {
@@ -433,6 +434,15 @@ struct SidebarView: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if writing {
+                    TerminalSpinner()
+                        .accessibilityLabel("Réponse en cours")
+                } else if pending {
+                    Image(systemName: "clock")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Term.accent)
+                        .accessibilityLabel("Message en attente")
+                }
                 if c.locked {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 10))
@@ -444,11 +454,11 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isCurrent ? Term.accentSoft : Term.panelElevated.opacity(0.6))
+                    .fill(isCurrent ? Term.accentSoft : Term.panelElevated)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isCurrent ? Term.accent.opacity(0.6) : Term.border.opacity(0.9), lineWidth: 1)
+                    .stroke(isCurrent ? Term.accent.opacity(0.85) : Term.border, lineWidth: isCurrent ? 1.5 : 1)
             )
             .contentShape(Rectangle())
         }
@@ -560,7 +570,6 @@ struct SidebarView: View {
             }
 
             Button {
-                guard !vm.isWriting else { return }
                 Haptics.play(.navigation)
                 vm.newChat(projectID: project.id)
                 onClose()
@@ -581,8 +590,6 @@ struct SidebarView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Term.accent))
             }
             .buttonStyle(.plain)
-            .disabled(vm.isWriting)
-            .opacity(vm.isWriting ? 0.5 : 1)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {

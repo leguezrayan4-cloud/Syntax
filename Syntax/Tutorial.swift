@@ -71,6 +71,5 @@ struct TutorialView: View {
                 .padding(.bottom, 16)
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
