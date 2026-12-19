@@ -19,6 +19,8 @@ struct MainView: View {
     @AppStorage("tutorialSeen") private var tutorialSeen = false
     @State private var showMemory = false
     @State private var showTrash = false
+    @State private var showSearch = false
+    @State private var searchTarget: UUID?
 
     @State private var editingMessageID: UUID?
     @State private var editText = ""
@@ -78,6 +80,18 @@ struct MainView: View {
                 .frame(width: 312)
                 .transition(.move(edge: .leading))
                 .zIndex(2)
+            }
+            if showSearch {
+                ChatSearchPanel(
+                    messages: vm.messages,
+                    onPick: { id in
+                        showSearch = false
+                        searchTarget = nil
+                        DispatchQueue.main.async { searchTarget = id }
+                    },
+                    onClose: { showSearch = false }
+                )
+                .zIndex(3)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: showDrawer)
@@ -248,6 +262,7 @@ struct MainView: View {
                 guard !vm.isWriting else { return }
                 editingMessageID = nil
                 editText = ""
+                vm.input = ""
                 inputFocused = false
                 Haptics.play(.navigation)
                 vm.newChat()
@@ -290,6 +305,11 @@ struct MainView: View {
 
     @ViewBuilder
     private var headerMenu: some View {
+        Button {
+            showSearch = true
+        } label: {
+            Label("Rechercher dans le chat", systemImage: "magnifyingglass")
+        }
         Button {
             Task { await vm.togglePinCurrent() }
         } label: {
@@ -387,6 +407,9 @@ struct MainView: View {
             .onChange(of: streamingReasoning) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.streamingID) { _ in scrollToBottom(proxy) }
             .onChange(of: vm.messages.count) { _ in scrollToBottom(proxy) }
+            .onChange(of: searchTarget) { id in
+                if let id { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
+            }
         }
     }
 
@@ -464,7 +487,7 @@ struct MainView: View {
         guard !vm.isWriting, message.role == "user" else { return }
         if dictation.isRecording { dictation.stop() }
         editingMessageID = message.id
-        editText = message.text
+        vm.input = message.text
         inputFocused = true
         Haptics.play(.navigation)
     }
@@ -591,10 +614,9 @@ struct MainView: View {
                 .padding(.horizontal, 4)
             }
             if editingMessageID != nil {
-                editingBar(scale)
-            } else {
-                normalInputBar(scale)
+                editHintBar(scale)
             }
+            normalInputBar(scale)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -715,6 +737,38 @@ struct MainView: View {
         }
     }
 
+    /// Petite barre au-dessus de la saisie : « Modification d'un message », crayon à droite.
+    private func editHintBar(_ scale: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Haptics.play(.navigation)
+                editingMessageID = nil
+                vm.input = ""
+                inputFocused = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11 * scale, weight: .bold))
+                    .foregroundColor(Term.muted)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Annuler la modification")
+
+            Spacer(minLength: 0)
+            Text("Modification d'un message")
+                .font(Term.mono(11 * scale))
+                .foregroundColor(Term.accent)
+            Spacer(minLength: 0)
+
+            Image(systemName: "pencil")
+                .font(.system(size: 12 * scale, weight: .semibold))
+                .foregroundColor(Term.accent)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Term.panelElevated))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Term.accent.opacity(0.45), lineWidth: 1))
+    }
+
     private func editingBar(_ scale: CGFloat) -> some View {
         let hasText = !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
@@ -745,6 +799,7 @@ struct MainView: View {
                 Haptics.play(.navigation)
                 editingMessageID = nil
                 editText = ""
+                vm.input = ""
                 inputFocused = false
             } label: {
                 Image(systemName: "xmark")
@@ -798,6 +853,7 @@ struct MainView: View {
             dictation.stop()
             vm.input = composedDictation(dictation.transcript)
         }
+        if editingMessageID != nil { confirmEdit(); return }
         let text = vm.input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         inputFocused = false
@@ -809,10 +865,11 @@ struct MainView: View {
 
     private func confirmEdit() {
         guard let id = editingMessageID else { return }
-        let text = editText
+        let text = vm.input
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         editingMessageID = nil
         editText = ""
+        vm.input = ""
         inputFocused = false
         Haptics.play(.navigation)
         Task { await vm.editAndResend(messageID: id, text: text) }

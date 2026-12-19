@@ -317,12 +317,6 @@ final class ChatViewModel: ObservableObject {
 
     func deleteCurrent() async {
         guard let id = currentID else { return }
-        if currentConversation == nil {
-            // Conversation locale pas encore enregistrée côté serveur (ex. simple salutation).
-            newChat()
-            Haptics.play(.warning)
-            return
-        }
         do {
             _ = try await API.send(OKReply.self, "DELETE", "api/conversations/\(id)")
             newChat()
@@ -518,6 +512,10 @@ final class ChatViewModel: ObservableObject {
         guard let active = try? await API.send(ActiveJobReply.self, "GET", "api/jobs/active",
                                                query: "conversationId=\(cid)"),
               let jid = active.jobId else { return }
+
+        // La réponse interrompue (partielle) est remplacée par la reprise, qui rejoue tout depuis le début :
+        // on évite ainsi deux bulles pour une seule réponse.
+        if let last = messages.last, last.role == "assistant" { messages.removeLast() }
 
         let placeholder = Message(role: "assistant", text: "")
         let aID = placeholder.id
@@ -751,6 +749,12 @@ final class ChatViewModel: ObservableObject {
                 if await recoverAssistantFromServer(assistantID: aID, userText: item.text) {
                     errorText = nil
                     if shouldReloadList || sawDone { await loadList(silent: true) }
+                    return true
+                }
+                // La génération tourne toujours côté serveur : on garde le texte déjà reçu
+                // et on la reprendra au retour dans l'app (pas d'erreur affichée).
+                if activeJobID != nil {
+                    errorText = nil
                     return true
                 }
                 if let i = index() {
